@@ -19,7 +19,9 @@ package org.bboxdb.test.storage;
 
 import org.bboxdb.test.BBoxDBTestEnvironment;
 import java.io.File;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 
 import org.bboxdb.commons.RejectedException;
 import org.bboxdb.commons.math.Hyperrectangle;
@@ -46,7 +48,9 @@ import org.bboxdb.test.BBoxDBTestHelper;
 import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.BeforeClass;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class TestStorageRegistry extends BBoxDBTestEnvironment {
 	
@@ -59,6 +63,12 @@ public class TestStorageRegistry extends BBoxDBTestEnvironment {
 	 * The storage registry
 	 */
 	private static TupleStoreManagerRegistry storageRegistry;
+	
+	/**
+	 * The storage directory for tests with an own registry
+	 */
+	@Rule
+	public TemporaryFolder temporaryFolder = new TemporaryFolder();
 	
 	@BeforeClass
 	public static void beforeClass() 
@@ -186,6 +196,77 @@ public class TestStorageRegistry extends BBoxDBTestEnvironment {
 				storageRegistry, RELATION_NAME.getDistributionGroup(), 2);
 		
 		Assert.assertTrue(size2 == 0);
+	}
+
+	/**
+	 * Shutdown the registry while another thread closes a table and waits for the flush 
+	 * of the memtable. The flush threads have to run until the table is closed.
+	 */
+	@Test(timeout=60000)
+	public void testShutdownDuringTableClose() throws Exception {
+		final BBoxDBConfiguration configuration = new BBoxDBConfiguration();
+		configuration.setStorageDirectories(Arrays.asList(temporaryFolder.getRoot().getAbsolutePath()));
+		configuration.setMemtableFlushThreadsPerStorage(1);
+		
+		final TupleStoreManagerRegistry registry = new TupleStoreManagerRegistry(configuration);
+		registry.init();
+		
+		final TupleStoreName blockingTable = new TupleStoreName("grouptest5_blocking_1");
+		final TupleStoreName closedTable = new TupleStoreName("grouptest5_closed_1");
+		final Tuple tuple = new Tuple("1", Hyperrectangle.FULL_SPACE, "abc".getBytes());
+		
+		// Keep the flush thread busy
+		final CountDownLatch flushThreadBusy = new CountDownLatch(1);
+		final CountDownLatch continueFlush = new CountDownLatch(1);
+		
+		registry.registerSSTableFlushCallback((table, timestamp) -> {
+			if(table.equals(blockingTable)) {
+				flushThreadBusy.countDown();
+				
+				try {
+					continueFlush.await();
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			}
+		});
+		
+		final TupleStoreManager blockingManager = registry.createTable(blockingTable, new TupleStoreConfiguration());
+		blockingManager.put(tuple);
+		blockingManager.initNewMemtable();
+		flushThreadBusy.await();
+		
+		// This table should not wait for the flush thread on shutdown
+		blockingManager.setToReadOnly();
+		
+		final TupleStoreManager closedManager = registry.createTable(closedTable, new TupleStoreConfiguration());
+		closedManager.put(tuple);
+		
+		final Thread closeThread = new Thread(() -> registry.shutdownSStable(closedTable));
+		closeThread.setDaemon(true);
+		closeThread.start();
+		
+		while(closedManager.getServiceState().isInRunningState()) {
+			Thread.sleep(10);
+		}
+		
+		final Thread shutdownThread = new Thread(() -> registry.shutdown());
+		shutdownThread.setDaemon(true);
+		shutdownThread.start();
+		
+		// Wait until the shutdown needs the lock of the registry
+		while(shutdownThread.isAlive() && shutdownThread.getState() != Thread.State.BLOCKED) {
+			Thread.sleep(10);
+		}
+		
+		continueFlush.countDown();
+		
+		closeThread.join(10000);
+		Assert.assertFalse("Table is not closed", closeThread.isAlive());
+		
+		shutdownThread.join(10000);
+		Assert.assertFalse("Registry is not stopped", shutdownThread.isAlive());
+		Assert.assertTrue(closedManager.isShutdownComplete());
 	}
 	
 }

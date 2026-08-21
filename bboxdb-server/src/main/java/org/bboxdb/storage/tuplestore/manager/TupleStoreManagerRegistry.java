@@ -230,7 +230,12 @@ public class TupleStoreManagerRegistry implements BBoxDBService {
 		serviceState.dispatchToStopping();
 
 		logger.info("Shutting down SSTable manager instances");
-		managerInstances.values().forEach(s -> s.shutdown());
+
+		// Wait for tables that are currently closed or deleted by another thread, they
+		// need the flush threads of the storages
+		synchronized (this) {
+			managerInstances.values().forEach(s -> s.shutdown());
+		}
 
 		logger.info("Shutting down storages");
 		storages.values().forEach(s -> s.shutdown());
