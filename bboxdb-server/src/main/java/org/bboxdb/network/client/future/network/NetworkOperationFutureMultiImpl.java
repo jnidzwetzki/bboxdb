@@ -17,6 +17,7 @@
  *******************************************************************************/
 package org.bboxdb.network.client.future.network;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -41,6 +42,11 @@ public class NetworkOperationFutureMultiImpl implements NetworkOperationFuture {
 	private volatile NetworkOperationFuture completeFuture = null;
 
 	/**
+	 * The futures that have failed in the current execution
+	 */
+	private final Set<NetworkOperationFuture> failedFutures = new HashSet<>();
+
+	/**
 	 * The original error callback
 	 */
 	private FutureErrorCallback errorCallback;
@@ -63,11 +69,20 @@ public class NetworkOperationFutureMultiImpl implements NetworkOperationFuture {
 			return false;
 		}
 		
-		if(errorCallback != null) {
-			return errorCallback.handleError(future);
+		if(errorCallback == null) {
+			return false;
 		}
 		
-		return false;
+		synchronized (this) {
+			failedFutures.add(future);
+			
+			// Only one future needs to be successful, wait for the remaining ones
+			if(failedFutures.size() < futures.size()) {
+				return true;
+			}
+		}
+		
+		return errorCallback.handleError(future);
 	}
 
 	public synchronized void handleSuccessCallback(final NetworkOperationFuture future) {
@@ -111,6 +126,10 @@ public class NetworkOperationFutureMultiImpl implements NetworkOperationFuture {
 	 */
 	@Override
 	public void execute() {
+		synchronized (this) {
+			failedFutures.clear();
+		}
+		
 		futures.forEach(f -> f.execute());
 	}
 
@@ -283,6 +302,11 @@ public class NetworkOperationFutureMultiImpl implements NetworkOperationFuture {
 		}
 		
 		return regions;
+	}
+
+	@Override
+	public List<NetworkOperationFuture> getExecutedFutures() {
+		return Collections.unmodifiableList(futures);
 	}
 
 }

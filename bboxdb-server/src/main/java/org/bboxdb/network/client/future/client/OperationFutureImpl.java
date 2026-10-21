@@ -394,7 +394,9 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 	 * Cancel all old queries
 	 */
 	public void cancelAllFutures() {
-		futures.forEach(f -> cancelOldFuture(f));
+		futures.stream()
+			.flatMap(f -> f.getExecutedFutures().stream())
+			.forEach(f -> cancelOldFuture(f));
 	}
 
 	/**
@@ -441,7 +443,12 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 					future.getConnection().getConnectionState());
 		}
 
-		if (!futures.contains(future)) {
+		// The callback is called with the executed future, which might be 
+		// wrapped (e.g., in a NetworkOperationFutureMultiImpl)
+		final boolean futureIsKnown = futures.stream()
+				.anyMatch(f -> f.getExecutedFutures().contains(future));
+
+		if (!futureIsKnown) {
 			logger.debug("Future is unknown, all network futures might be re-executed. Ignoring callback");
 			return true;
 		}

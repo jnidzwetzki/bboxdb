@@ -32,6 +32,7 @@ import org.bboxdb.distribution.zookeeper.ZookeeperClient;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.distribution.zookeeper.ZookeeperException;
 import org.bboxdb.misc.BBoxDBException;
+import org.bboxdb.network.client.BBoxDBClient;
 import org.bboxdb.network.client.connection.BBoxDBConnection;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.junit.Assert;
@@ -50,6 +51,9 @@ public class BBoxDBTestHelper {
 		state.dispatchToRunning();
 		Mockito.when(MOCKED_CONNECTION.isConnected()).thenReturn(true);
 		Mockito.when(MOCKED_CONNECTION.getConnectionState()).thenReturn(state);
+		
+		final BBoxDBClient client = Mockito.mock(BBoxDBClient.class);
+		Mockito.when(MOCKED_CONNECTION.getBboxDBClient()).thenReturn(client);
 	}
 	
 	/**

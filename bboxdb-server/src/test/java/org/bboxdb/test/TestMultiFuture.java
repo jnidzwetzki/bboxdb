@@ -18,8 +18,12 @@
 package org.bboxdb.test;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
+import org.bboxdb.network.client.future.client.OperationFutureImpl;
 import org.bboxdb.network.client.future.network.NetworkOperationFuture;
 import org.bboxdb.network.client.future.network.NetworkOperationFutureImpl;
 import org.bboxdb.network.client.future.network.NetworkOperationFutureMultiImpl;
@@ -106,6 +110,102 @@ public class TestMultiFuture {
 		Assert.assertTrue(multiFuture2.isDone());
 
 		latch.await();
+	}
+	
+	/**
+	 * A failed operation has to be re-executed, even when the failed 
+	 * network future is wrapped in a multi future
+	 */
+	@Test(timeout=60000)
+	public void testRetryAfterFailure() throws InterruptedException {
+		final AtomicInteger executions = new AtomicInteger(0);
+		
+		final Supplier<List<NetworkOperationFuture>> supplier = () -> {
+			final boolean firstExecution = executions.getAndIncrement() == 0;
+			
+			return Arrays.asList(new NetworkOperationFutureMultiImpl(Arrays.asList(
+					firstExecution ? TestFuture.getFailingNetworkFuture() : TestFuture.getReadyNetworkFuture())));
+		};
+		
+		final OperationFutureImpl<Boolean> future = new OperationFutureImpl<>(supplier);
+		
+		future.waitForCompletion();
+		Assert.assertTrue(future.isDone());
+		Assert.assertFalse(future.isFailed());
+		Assert.assertEquals(2, future.getNeededExecutions());
+		Assert.assertEquals(2, executions.get());
+	}
+	
+	/**
+	 * The re-execution has to work, when the futures of other 
+	 * regions are still pending
+	 */
+	@Test(timeout=60000)
+	public void testRetryWithPendingFuture() throws InterruptedException {
+		final AtomicInteger executions = new AtomicInteger(0);
+		
+		final Supplier<List<NetworkOperationFuture>> supplier = () -> {
+			final boolean firstExecution = executions.getAndIncrement() == 0;
+			
+			return Arrays.asList(
+				new NetworkOperationFutureMultiImpl(Arrays.asList(
+					firstExecution ? getPendingNetworkFuture() : TestFuture.getReadyNetworkFuture())),
+				new NetworkOperationFutureMultiImpl(Arrays.asList(
+					firstExecution ? TestFuture.getFailingNetworkFuture() : TestFuture.getReadyNetworkFuture())));
+		};
+		
+		final OperationFutureImpl<Boolean> future = new OperationFutureImpl<>(supplier);
+		
+		future.waitForCompletion();
+		Assert.assertFalse(future.isFailed());
+		Assert.assertEquals(2, future.getNeededExecutions());
+	}
+	
+	/**
+	 * The operation has to fail, when all retries are failing
+	 */
+	@Test(timeout=60000)
+	public void testAllRetriesFailed() throws InterruptedException {
+		final OperationFutureImpl<Boolean> future = new OperationFutureImpl<>(
+				() -> Arrays.asList(new NetworkOperationFutureMultiImpl(Arrays.asList(
+						TestFuture.getFailingNetworkFuture(), TestFuture.getFailingNetworkFuture()))));
+		
+		future.waitForCompletion();
+		Assert.assertTrue(future.isDone());
+		Assert.assertTrue(future.isFailed());
+		
+		final int totalRetries = TestFuture.getFailingNetworkFuture().getTotalRetries();
+		Assert.assertEquals(totalRetries + 1, future.getNeededExecutions());
+	}
+	
+	/**
+	 * One failed replicate should not lead to a re-execution, 
+	 * when another replicate is able to answer the operation
+	 */
+	@Test(timeout=60000)
+	public void testOneReplicateFailed() throws InterruptedException {
+		final NetworkOperationFutureImpl pendingFuture = getPendingNetworkFuture();
+		final NetworkOperationFutureImpl failingFuture = TestFuture.getFailingNetworkFuture();
+		
+		final OperationFutureImpl<Boolean> future = new OperationFutureImpl<>(
+				() -> Arrays.asList(new NetworkOperationFutureMultiImpl(
+						Arrays.asList(failingFuture, pendingFuture))));
+		
+		Assert.assertFalse(future.isDone());
+		pendingFuture.fireCompleteEvent();
+		
+		future.waitForCompletion();
+		Assert.assertFalse(future.isFailed());
+		Assert.assertEquals(1, future.getNeededExecutions());
+		Assert.assertEquals(1, failingFuture.getExecutions());
+	}
+	
+	/**
+	 * Get a network future that does not complete on its own
+	 * @return
+	 */
+	private static NetworkOperationFutureImpl getPendingNetworkFuture() {
+		return new NetworkOperationFutureImpl(BBoxDBTestHelper.MOCKED_CONNECTION, () -> null);
 	}
 	
 }

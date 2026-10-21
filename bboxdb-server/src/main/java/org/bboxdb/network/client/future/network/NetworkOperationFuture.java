@@ -17,6 +17,8 @@
  *******************************************************************************/
 package org.bboxdb.network.client.future.network;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -149,5 +151,14 @@ public interface NetworkOperationFuture {
 	 * @return
 	 */
 	public Set<Long> getAffectedRegionIDs();
+	
+	/**
+	 * Get the futures that are executed on the network. This is the future 
+	 * itself, or the wrapped futures if this future combines multiple ones
+	 * @return
+	 */
+	public default List<NetworkOperationFuture> getExecutedFutures() {
+		return Collections.singletonList(this);
+	}
 
 }
