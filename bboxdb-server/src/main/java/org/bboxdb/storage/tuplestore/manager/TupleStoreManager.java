@@ -110,6 +110,11 @@ public class TupleStoreManager implements BBoxDBService {
 	protected final BlockingQueueWithSingleExecutor callbackExecutor;
 	
 	/**
+	 * The memtables that could not be flushed because the manager was in read only mode
+	 */
+	private final List<Memtable> rejectedMemtables = new ArrayList<>();
+	
+	/**
 	 * The get performance counter
 	 */
 	private final static Summary getRequestLatency = Summary.build()
@@ -315,9 +320,37 @@ public class TupleStoreManager implements BBoxDBService {
 	 * Set the mode to read only
 	 */
 	public void setToReadWrite() {
-		if(tupleStoreInstances.getState() != TupleStoreManagerState.READ_WRITE) {
-			// Set the flush mode to read write
-			tupleStoreInstances.setReadWrite();
+		final List<Memtable> memtablesToFlush;
+		
+		synchronized (rejectedMemtables) {
+			if(tupleStoreInstances.getState() != TupleStoreManagerState.READ_WRITE) {
+				// Set the flush mode to read write
+				tupleStoreInstances.setReadWrite();
+			}
+			
+			memtablesToFlush = new ArrayList<>(rejectedMemtables);
+			rejectedMemtables.clear();
+		}
+		
+		memtablesToFlush.forEach(m -> storage.scheduleMemtableFlush(
+				new MemtableAndTupleStoreManagerPair(m, this)));
+	}
+	
+	/**
+	 * Remember a memtable that could not be flushed in the read only mode. The 
+	 * flush is performed as soon as the manager is set to read write again.
+	 * 
+	 * @param memtable
+	 * @return false if the manager is not in read only mode
+	 */
+	public boolean addRejectedMemtable(final Memtable memtable) {
+		synchronized (rejectedMemtables) {
+			if(tupleStoreInstances.getState() != TupleStoreManagerState.READ_ONLY) {
+				return false;
+			}
+			
+			rejectedMemtables.add(memtable);
+			return true;
 		}
 	}
 

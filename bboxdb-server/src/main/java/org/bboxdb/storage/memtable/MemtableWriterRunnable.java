@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.function.BiConsumer;
 
 import org.bboxdb.commons.FileSizeHelper;
+import org.bboxdb.commons.RejectedException;
 import org.bboxdb.commons.concurrent.ExceptionSafeRunnable;
 import org.bboxdb.storage.entity.MemtableAndTupleStoreManagerPair;
 import org.bboxdb.storage.entity.TupleStoreName;
@@ -30,7 +31,6 @@ import org.bboxdb.storage.sstable.SSTableWriter;
 import org.bboxdb.storage.sstable.reader.SSTableFacade;
 import org.bboxdb.storage.tuplestore.DiskStorage;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManager;
-import org.bboxdb.storage.tuplestore.manager.TupleStoreManagerState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -125,7 +125,7 @@ public class MemtableWriterRunnable extends ExceptionSafeRunnable {
 			memtable.deleteOnClose();
 			memtable.release();
 		}  catch (Throwable e) {
-			handleErrorDuringMemtableWrite(sstableManager, facade, e); 
+			handleErrorDuringMemtableWrite(memtable, sstableManager, facade, e); 
 		} finally {
 			// Release our aquire
 			memtable.release();
@@ -134,20 +134,27 @@ public class MemtableWriterRunnable extends ExceptionSafeRunnable {
 
 	/**
 	 * Handle and error during the memtable write
+	 * @param memtable
 	 * @param sstableManager
 	 * @param facade
 	 * @param e
 	 */
-	private void handleErrorDuringMemtableWrite(final TupleStoreManager sstableManager, 
-			final SSTableFacade facade, final Throwable e) {
+	private void handleErrorDuringMemtableWrite(final Memtable memtable, 
+			final TupleStoreManager sstableManager, final SSTableFacade facade, final Throwable e) {
 		
 		// Delete thr written facade
 		if(facade != null) {
 			facade.deleteOnClose();
 		}
 		
-		if(sstableManager.getSstableManagerState() == TupleStoreManagerState.READ_ONLY) {
+		if(sstableManager.addRejectedMemtable(memtable)) {
 			logger.debug("Rejected memtable write:", e);
+			return;
+		}
+		
+		// The manager became writable again after the write was rejected
+		if(e instanceof RejectedException) {
+			flushMemtableToDisk(memtable, sstableManager);
 			return;
 		}
 		

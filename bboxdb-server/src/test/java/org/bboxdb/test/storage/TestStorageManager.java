@@ -101,6 +101,31 @@ public class TestStorageManager {
 		storageManager.flush();
 	}
 
+	/**
+	 * A memtable flush that is rejected in the read only mode has to be 
+	 * performed when the manager is writable again
+	 */
+	@Test(timeout=60000)
+	public void testFlushAfterReadOnly() throws Exception {
+		final Tuple tuple = new Tuple("1", Hyperrectangle.FULL_SPACE, "abc".getBytes());
+		storageManager.put(tuple);
+		
+		storageManager.setToReadOnly();
+		storageManager.initNewMemtable();
+		Thread.sleep(1000);
+		Assert.assertTrue(storageManager.getSstableFacades().isEmpty());
+		
+		storageManager.setToReadWrite();
+		
+		while(storageManager.getSstableFacades().isEmpty()) {
+			Thread.sleep(100);
+		}
+		
+		// Only the active memtable is left
+		Assert.assertEquals(1, storageManager.getAllInMemoryStorages().size());
+		Assert.assertEquals(tuple, storageManager.get("1").get(0));
+	}
+
 	@Test(timeout=60000)
 	public void testInsertElements1() throws Exception {
 		final Tuple tuple = new Tuple("1", Hyperrectangle.FULL_SPACE, "abc".getBytes());
