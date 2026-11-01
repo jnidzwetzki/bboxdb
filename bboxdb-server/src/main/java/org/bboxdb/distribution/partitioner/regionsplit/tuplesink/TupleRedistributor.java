@@ -192,6 +192,19 @@ public final class TupleRedistributor {
 	}
 
 	/**
+	 * Wait until all redistributed tuples are stored
+	 * 
+	 * @throws StorageManagerException when at least one tuple could not be stored
+	 */
+	public void waitForCompletion() throws StorageManagerException {
+		for(final List<AbstractTupleSink> sinks : regionMap.values()) {
+			for(final AbstractTupleSink tupleSink : sinks) {
+				tupleSink.waitForCompletion();
+			}
+		}
+	}
+
+	/**
 	 * Check if a tuple belongs to the given region
 	 * 
 	 * @param tuple

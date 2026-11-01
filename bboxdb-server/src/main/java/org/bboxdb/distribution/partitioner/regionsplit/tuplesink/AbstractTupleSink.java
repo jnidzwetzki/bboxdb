@@ -52,4 +52,14 @@ public abstract class AbstractTupleSink {
 	 * @throws StorageManagerException
 	 */
 	public abstract void sinkTuple(final Tuple tuple) throws StorageManagerException;
+	
+	/**
+	 * Wait until all tuples are stored. Has to be overwritten by sinks 
+	 * that process the tuples asynchronously
+	 * 
+	 * @throws StorageManagerException when at least one tuple could not be stored
+	 */
+	public void waitForCompletion() throws StorageManagerException {
+		// Tuples are processed synchronously by default
+	}
 }

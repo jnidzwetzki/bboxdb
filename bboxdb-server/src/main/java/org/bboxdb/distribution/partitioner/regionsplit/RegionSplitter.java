@@ -122,6 +122,14 @@ public final class RegionSplitter {
 		}
 		
 		try {
+			// The region is used again, accept new writes
+			TupleStoreUtil.setAllTablesToReadWrite(registry, region.getDistributionGroupName(), 
+					region.getRegionId());
+		} catch (StorageManagerException e) {
+			logger.error("Got exception while setting tables to read write " + region.getIdentifier(), e);
+		}
+		
+		try {
 			spacePartitioner.splitFailed(region, destination);
 		} catch (BBoxDBException e) {
 			logger.error("Got exception while resetting area state for to active, "
@@ -163,33 +171,31 @@ public final class RegionSplitter {
 	
 
 	/**
-	 * Redistribute data after region split
+	 * Redistribute data after region split. The source data is deleted when the split 
+	 * is completed. So, all errors have to be reported to the caller.
+	 * 
 	 * @param region
+	 * @throws StorageManagerException 
+	 * @throws BBoxDBException 
 	 */
 	private void redistributeDataSplit(final DistributionRegion source, 
-			final List<DistributionRegion> destination) {
+			final List<DistributionRegion> destination) throws BBoxDBException, StorageManagerException {
 		
 		final long regionId = source.getRegionId();
 		
-		try {
-			logger.info("Redistributing all data for region: {}", regionId);
-						
-			final String distributionGroupName = source.getDistributionGroupName();
-			
-			// Reject new writes and flush to disk
-			TupleStoreUtil.setAllTablesToReadOnly(registry, distributionGroupName, regionId);
-			
-			final List<TupleStoreName> localTables = TupleStoreUtil
-					.getAllTablesForDistributionGroupAndRegionId(registry, distributionGroupName, regionId);
-	
-			// Redistribute data
-			for(final TupleStoreName ssTableName : localTables) {
-				distributeData(ssTableName, source, destination);	
-			}
+		logger.info("Redistributing all data for region: {}", regionId);
+					
+		final String distributionGroupName = source.getDistributionGroupName();
+		
+		// Reject new writes and flush to disk
+		TupleStoreUtil.setAllTablesToReadOnly(registry, distributionGroupName, regionId);
+		
+		final List<TupleStoreName> localTables = TupleStoreUtil
+				.getAllTablesForDistributionGroupAndRegionId(registry, distributionGroupName, regionId);
 
-		} catch (Exception e) {
-			logger.error("Got exception when redistribute local data", e);
-			return;
+		// Redistribute data
+		for(final TupleStoreName ssTableName : localTables) {
+			distributeData(ssTableName, source, destination);	
 		}
 		
 		logger.info("Redistributing data for region: {} DONE", regionId);
@@ -265,6 +271,8 @@ public final class RegionSplitter {
 				
 				spreadStorage(tupleRedistributor, storage);
 			}
+			
+			tupleRedistributor.waitForCompletion();
 
 			logger.info("Final statistics for spread ({}): {}", 
 					tupleStoreManager.getTupleStoreName().getFullname(),

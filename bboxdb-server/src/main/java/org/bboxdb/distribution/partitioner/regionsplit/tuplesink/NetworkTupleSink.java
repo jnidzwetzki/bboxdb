@@ -19,6 +19,7 @@ package org.bboxdb.distribution.partitioner.regionsplit.tuplesink;
 
 import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.client.connection.BBoxDBConnection;
+import org.bboxdb.network.client.tools.FixedSizeFutureStore;
 import org.bboxdb.storage.StorageManagerException;
 import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreName;
@@ -29,10 +30,31 @@ public class NetworkTupleSink extends AbstractTupleSink {
 	 * The connection to spread data too
 	 */
 	private final BBoxDBConnection connection;
+	
+	/**
+	 * The max number of not yet confirmed writes
+	 */
+	private final static int MAX_PENDING_WRITES = 1000;
+	
+	/**
+	 * The not yet confirmed writes
+	 */
+	private final FixedSizeFutureStore pendingWrites;
+	
+	/**
+	 * The error message of the first failed write
+	 */
+	private volatile String writeError = null;
 
 	public NetworkTupleSink(final TupleStoreName tablename, final BBoxDBConnection connection) {
 		super(tablename);
 		this.connection = connection;
+		this.pendingWrites = new FixedSizeFutureStore(MAX_PENDING_WRITES, false);
+		this.pendingWrites.addFailedFutureCallback(f -> {
+			if(writeError == null) {
+				writeError = f.getAllMessages();
+			}
+		});
 	}
 
 	@Override
@@ -40,9 +62,34 @@ public class NetworkTupleSink extends AbstractTupleSink {
 		sinkedTuples++;
 		
 		try {
-			connection.getBboxDBClient().put(tablename, tuple);
+			pendingWrites.put(connection.getBboxDBClient().put(tablename, tuple));
 		} catch (BBoxDBException e) {
 			throw new StorageManagerException(e);
+		}
+		
+		throwExceptionOnWriteError();
+	}
+	
+	@Override
+	public void waitForCompletion() throws StorageManagerException {
+		try {
+			pendingWrites.waitForCompletion();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new StorageManagerException(e);
+		}
+		
+		throwExceptionOnWriteError();
+	}
+
+	/**
+	 * Throw an exception if a write has failed
+	 * @throws StorageManagerException
+	 */
+	private void throwExceptionOnWriteError() throws StorageManagerException {
+		if(writeError != null) {
+			throw new StorageManagerException("Unable to write tuple to " 
+					+ connection.getConnectionName() + ": " + writeError);
 		}
 	}
 }
