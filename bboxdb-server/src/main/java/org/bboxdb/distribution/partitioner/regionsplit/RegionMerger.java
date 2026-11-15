@@ -18,6 +18,7 @@
 package org.bboxdb.distribution.partitioner.regionsplit;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import org.bboxdb.commons.math.Hyperrectangle;
@@ -167,6 +168,9 @@ public final class RegionMerger {
 			for(final DistributionRegion childRegion : source) {
 				mergeDataFromChildRegion(destination.getConveringBox(), localName, tupleRedistributor, childRegion);					
 			}
+			
+			// The child regions are deleted after the merge, ensure that all data is stored
+			tupleRedistributor.waitForCompletion();
 
 			logger.info("Final statistics for merge ({}): {}", 
 					localName, tupleRedistributor.getStatistics());
@@ -186,12 +190,21 @@ public final class RegionMerger {
 			final TupleStoreName tupleStoreName, final TupleRedistributor tupleRedistributor, 
 			final DistributionRegion childRegion) throws StorageManagerException {
 
+		// The consumer can not throw checked exceptions, so the first error is stored
+		final AtomicReference<StorageManagerException> redistributeError = new AtomicReference<>();
+		
 		try {
 			final Consumer<Tuple> tupleConsumer = (t) -> {
+				
+				// The merge has already failed, ignore the remaining tuples
+				if(redistributeError.get() != null) {
+					return;
+				}
+				
 				try {
 					tupleRedistributor.redistributeTuple(t);
 				} catch (StorageManagerException e) {
-					logger.error("Got an exception while redistributing tuple", e);
+					redistributeError.set(e);
 				}
 			};
 			
@@ -205,6 +218,10 @@ public final class RegionMerger {
 			throw new StorageManagerException(e);
 		} catch (Exception e) {
 			throw new StorageManagerException(e);
+		}
+		
+		if(redistributeError.get() != null) {
+			throw redistributeError.get();
 		}
 	}
 
