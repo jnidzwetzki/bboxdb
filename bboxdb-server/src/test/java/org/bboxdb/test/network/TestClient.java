@@ -17,7 +17,13 @@
  *******************************************************************************/
 package org.bboxdb.test.network;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+
 import org.bboxdb.network.client.connection.BBoxDBConnection;
+import org.bboxdb.network.client.future.network.NetworkOperationFutureImpl;
+import org.bboxdb.network.packets.request.KeepAliveRequest;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -55,5 +61,39 @@ public class TestClient {
 		Assert.assertEquals(1000, bBoxDBConnection.getMaxInFlightCalls());
 	}
 	
+	/**
+	 * Terminate a connection that was never opened
+	 */
+	@Test(timeout=10000)
+	public void testTerminateUnopenedConnection() {
+		final BBoxDBConnection connection = new BBoxDBConnection();
+		connection.terminateConnection();
+		Assert.assertTrue(connection.getConnectionState().isInTerminatedState());
+		Assert.assertFalse(connection.isConnected());
+	}
 	
+	/**
+	 * The first package is sent to a server that is not reachable
+	 */
+	@Test(timeout=60000)
+	public void testSendToUnreachableServer() throws IOException {
+		final int unusedPort;
+		
+		try(final ServerSocket serverSocket = new ServerSocket(0)) {
+			unusedPort = serverSocket.getLocalPort();
+		}
+		
+		final BBoxDBConnection connection = new BBoxDBConnection(
+				new InetSocketAddress("localhost", unusedPort));
+		
+		final NetworkOperationFutureImpl future = new NetworkOperationFutureImpl(connection, 
+				() -> new KeepAliveRequest(connection.getNextSequenceNumber()));
+		
+		future.execute();
+		
+		Assert.assertTrue(future.isDone());
+		Assert.assertTrue(future.isFailed());
+		Assert.assertTrue(connection.getConnectionState().isInFailedState());
+		Assert.assertFalse(connection.isConnected());
+	}
 }

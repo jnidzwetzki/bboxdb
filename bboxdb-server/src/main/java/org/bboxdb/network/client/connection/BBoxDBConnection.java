@@ -484,7 +484,12 @@ public class BBoxDBConnection {
 		
 		// Stop the maintenance thread before the socket is closed
 		connectionState.forceDispatchToTerminated();
-		mainteinanceThread.interrupt();
+		
+		// The thread is started after the handshake, so it does not exist if 
+		// the connection was never established
+		if(mainteinanceThread != null) {
+			mainteinanceThread.interrupt();
+		}
 
 		closeSocket();
 		
