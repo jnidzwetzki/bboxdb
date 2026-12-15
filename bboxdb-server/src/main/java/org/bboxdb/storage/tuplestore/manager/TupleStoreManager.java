@@ -1013,7 +1013,23 @@ public class TupleStoreManager implements BBoxDBService {
 				resultTuples.addAll(possibleTuples);
 			}
 
+			// The storages are closed by a shutdown, so the result might be incomplete
+			checkIsRunning();
+
 			return resultTuples;
 		} 
+	}
+
+	/**
+	 * Check that the manager is running. The running state is left before the storages 
+	 * are closed. So, data is complete when this check is successful after the read.
+	 *
+	 * @throws StorageManagerException
+	 */
+	public void checkIsRunning() throws StorageManagerException {
+		if(! serviceState.isInRunningState()) {
+			throw new StorageManagerException("Storage manager is not ready: "
+					+ tupleStoreName.getFullname() + " state: " + serviceState);
+		}
 	}
 }

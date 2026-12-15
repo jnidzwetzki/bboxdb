@@ -31,8 +31,6 @@ import org.bboxdb.storage.entity.TupleStoreName;
 import org.bboxdb.storage.tuplestore.ReadOnlyTupleStore;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreAquirer;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManager;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 public abstract class AbstractTablescanOperator implements Operator {
 	
@@ -131,9 +129,13 @@ public abstract class AbstractTablescanOperator implements Operator {
 			try {
 				if(nextTuples.isEmpty()) {
 					setupNextTuples();
+					
+					// The storages are closed by a shutdown (e.g., the region was split), 
+					// so the fetched data might be incomplete
+					tupleStoreManager.checkIsRunning();
 				}
 			} catch (StorageManagerException e) {
-				logger.error("Got an exception while locating next tuple", e);
+				throw new IllegalStateException("Unable to locate the next tuple", e);
 			}
 			
 			return (! nextTuples.isEmpty());
@@ -179,11 +181,6 @@ public abstract class AbstractTablescanOperator implements Operator {
 	 */
 	protected boolean ready;
 
-	/**
-	 * The Logger
-	 */
-	private static final Logger logger = LoggerFactory.getLogger(AbstractTablescanOperator.class);
-	
 	public AbstractTablescanOperator(final TupleStoreManager tupleStoreManager) {
 		this.tupleStoreManager = tupleStoreManager;
 		this.ready = false;
@@ -208,7 +205,6 @@ public abstract class AbstractTablescanOperator implements Operator {
 
 	/**
 	 * Prepare the unprocessed storage list
-	 * @throws StorageManagerException 
 	 */
 	protected void aquireStorage() {
 		try {
@@ -217,8 +213,8 @@ public abstract class AbstractTablescanOperator implements Operator {
 			unprocessedStorages.addAll(tupleStoreAquirer.getTupleStores());
 			ready = true;		
 		} catch (StorageManagerException e) {
-			logger.error("Unable to aquire tables", e);
 			close();
+			throw new IllegalStateException("Unable to aquire tables", e);
 		}
 	}
 

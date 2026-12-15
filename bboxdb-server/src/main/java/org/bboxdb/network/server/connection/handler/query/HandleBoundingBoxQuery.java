@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import org.bboxdb.commons.math.Hyperrectangle;
+import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.packets.PacketEncodeException;
 import org.bboxdb.network.packets.request.QueryHyperrectangleRequest;
 import org.bboxdb.network.packets.response.ErrorResponse;
@@ -98,12 +99,13 @@ public class HandleBoundingBoxQuery implements QueryHandler {
 			};
 
 			final StreamClientQuery clientQuery = new StreamClientQuery(operatorTreeBuilder, queryRequest.isPagingEnabled(),
-					queryRequest.getTuplesPerPage(), clientConnectionHandler, packageSequence, Arrays.asList(requestTable));
+					queryRequest.getTuplesPerPage(), clientConnectionHandler, packageSequence, Arrays.asList(requestTable),
+					queryRequest.getRoutingHeader());
 
 			clientConnectionHandler.getActiveQueries().put(packageSequence, clientQuery);
 			clientConnectionHandler.sendNextResultsForQuery(packageSequence, packageSequence);
-		} catch (PacketEncodeException e) {
-			logger.warn("Got exception while decoding package", e);
+		} catch (PacketEncodeException | BBoxDBException e) {
+			logger.warn("Got exception while handling query", e);
 			clientConnectionHandler.writeResultPackage(new ErrorResponse(packageSequence, ErrorMessages.ERROR_EXCEPTION));
 		}
 	}

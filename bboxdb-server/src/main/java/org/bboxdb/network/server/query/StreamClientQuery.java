@@ -35,6 +35,7 @@ import org.bboxdb.network.packets.PacketEncodeException;
 import org.bboxdb.network.packets.response.MultipleTupleEndResponse;
 import org.bboxdb.network.packets.response.MultipleTupleStartResponse;
 import org.bboxdb.network.packets.response.PageEndResponse;
+import org.bboxdb.network.routing.RoutingHeader;
 import org.bboxdb.network.server.connection.ClientConnectionHandler;
 import org.bboxdb.query.queryprocessor.OperatorTreeBuilder;
 import org.bboxdb.query.queryprocessor.operator.Operator;
@@ -105,7 +106,8 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 
 	public StreamClientQuery(final OperatorTreeBuilder operatorTreeBuilder, final boolean pageResult,
 			final short tuplesPerPage, final ClientConnectionHandler clientConnectionHandler,
-			final short querySequence, final List<TupleStoreName> requestTables) {
+			final short querySequence, final List<TupleStoreName> requestTables,
+			final RoutingHeader routingHeader) throws BBoxDBException {
 
 		this.operatorTreeBuilder = operatorTreeBuilder;
 		this.pageResult = pageResult;
@@ -115,7 +117,7 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 		this.requestTables = requestTables;
 		this.localTables = new HashMap<TupleStoreName, List<TupleStoreName>>();
 
-		determineLocalTables(requestTables);
+		determineLocalTables(requestTables, routingHeader);
 
 		this.totalSendTuples = 0;
 	}
@@ -123,35 +125,36 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 	/**
 	 * Determine the local tables
 	 * @param requestTables
+	 * @param routingHeader
+	 * @throws BBoxDBException
 	 */
-	private void determineLocalTables(final List<TupleStoreName> requestTables) {
-		try {
-			for(final TupleStoreName requestTable : requestTables) {
-				final String fullname = requestTable.getDistributionGroup();
+	private void determineLocalTables(final List<TupleStoreName> requestTables,
+			final RoutingHeader routingHeader) throws BBoxDBException {
 
-				final SpacePartitioner spacePartitioner = SpacePartitionerCache.getInstance()
-						.getSpacePartitionerForGroupName(fullname);
+		for(final TupleStoreName requestTable : requestTables) {
+			final String fullname = requestTable.getDistributionGroup();
 
-				final DistributionRegionIdMapper regionIdMapper = spacePartitioner.getDistributionRegionIdMapper();
+			final SpacePartitioner spacePartitioner = SpacePartitionerCache.getInstance()
+					.getSpacePartitionerForGroupName(fullname);
 
-				final List<TupleStoreName> localTablesForTable = regionIdMapper.getAllLocalTables(requestTable);
-				localTablesForTable.sort((c1, c2) -> c1.compareTo(c2));
-				localTables.put(requestTable, localTablesForTable);
+			final DistributionRegionIdMapper regionIdMapper = spacePartitioner.getDistributionRegionIdMapper();
+
+			final List<TupleStoreName> localTablesForTable = regionIdMapper.getAllLocalTables(requestTable);
+			QueryHelper.checkRequestedRegions(routingHeader, localTablesForTable);
+			localTablesForTable.sort((c1, c2) -> c1.compareTo(c2));
+			localTables.put(requestTable, localTablesForTable);
+		}
+
+		// Check all tables have the same amount of local tables
+		int elementSize = -1;
+		for(final List<TupleStoreName> elements : localTables.values()) {
+			if(elementSize == -1) {
+				elementSize = elements.size();
 			}
 
-			// Check all tables have the same amount of local tables
-			int elementSize = -1;
-			for(final List<TupleStoreName> elements : localTables.values()) {
-				if(elementSize == -1) {
-					elementSize = elements.size();
-				}
-
-				if(elementSize != elements.size()) {
-					throw new IllegalArgumentException("Got invalid element size: " + elementSize + " / " + elements.size());
-				}
+			if(elementSize != elements.size()) {
+				throw new IllegalArgumentException("Got invalid element size: " + elementSize + " / " + elements.size());
 			}
-		} catch (BBoxDBException e) {
-			logger.error("Got exception while reading local tables", e);
 		}
 	}
 
@@ -178,7 +181,8 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 	 * @see org.bboxdb.network.server.ClientQuery#fetchAndSendNextTuples(short)
 	 */
 	@Override
-	public void fetchAndSendNextTuples(final short packageSequence) throws IOException, PacketEncodeException {
+	public void fetchAndSendNextTuples(final short packageSequence)
+			throws IOException, PacketEncodeException, BBoxDBException {
 
 		long sendTuplesInThisPage = 0;
 		clientConnectionHandler.writeResultPackage(new MultipleTupleStartResponse(packageSequence));
@@ -187,11 +191,6 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 
 			if(activeOperatorIterator == null) {
 				setupNewIterator();
-			}
-
-			// Unable to set up a new iterator
-			if(activeOperatorIterator == null) {
-				break;
 			}
 
 			while(activeOperatorIterator.hasNext()) {
@@ -236,18 +235,10 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 
 	/**
 	 * Setup a new iterator with the next local table
+	 * @throws BBoxDBException when the table can not be read. The query has to fail
+	 * in this case, otherwise the client would treat a partial result as complete
 	 */
-	protected boolean setupNewIterator() {
-		if(activeOperatorIterator != null && ! activeOperatorIterator.hasNext()) {
-			logger.warn("setupNewIterator() called, but old iterator is not exhaustet. Ignoring call");
-			return false;
-		}
-
-		if(getNumberOfTablesToProcess() == 0) {
-			logger.warn("setupNewIterator() called, but localTables are empty");
-			return false;
-		}
-
+	private void setupNewIterator() throws BBoxDBException {
 		try {
 			final List<TupleStoreManager> storageManagers = new ArrayList<>();
 
@@ -265,14 +256,12 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 
 			activeOperator = operatorTreeBuilder.buildOperatorTree(storageManagers);
 			activeOperatorIterator = activeOperator.iterator();
-			return true;
-		} catch (BBoxDBException | StorageManagerException | ZookeeperException e) {
-			logger.warn("Got exception while fetching tuples", e);
+		} catch (StorageManagerException | ZookeeperException e) {
+			throw new BBoxDBException(e);
 		} catch (InterruptedException e) {
-			logger.warn("Got interrupted exception while fetching tuples", e);
+			Thread.currentThread().interrupt();
+			throw new BBoxDBException(e);
 		}
-
-		return false;
 	}
 
 	/* (non-Javadoc)

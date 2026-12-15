@@ -31,6 +31,7 @@ import org.bboxdb.network.packets.PacketEncodeException;
 import org.bboxdb.network.packets.response.MultipleTupleEndResponse;
 import org.bboxdb.network.packets.response.MultipleTupleStartResponse;
 import org.bboxdb.network.packets.response.PageEndResponse;
+import org.bboxdb.network.routing.RoutingHeader;
 import org.bboxdb.network.server.connection.ClientConnectionHandler;
 import org.bboxdb.storage.StorageManagerException;
 import org.bboxdb.storage.entity.MultiTuple;
@@ -101,7 +102,8 @@ public final class KeyClientQuery implements ClientQuery {
 
 	public KeyClientQuery(final String key, final boolean pageResult, final short tuplesPerPage,
 			final ClientConnectionHandler clientConnectionHandler,
-			final short querySequence, final TupleStoreName requestTable) {
+			final short querySequence, final TupleStoreName requestTable,
+			final RoutingHeader routingHeader) throws BBoxDBException {
 
 			this.key = key;
 			this.pageResult = pageResult;
@@ -112,13 +114,15 @@ public final class KeyClientQuery implements ClientQuery {
 
 			this.totalSendTuples = 0;
 
-			computeTuples();
+			computeTuples(routingHeader);
 	}
 
 	/**
 	 * Fetch the tuples for the given key and remove the duplicates
+	 * @param routingHeader
+	 * @throws BBoxDBException when at least one table can not be read
 	 */
-	protected void computeTuples() {
+	private void computeTuples(final RoutingHeader routingHeader) throws BBoxDBException {
 		try {
 			final String fullname = requestTable.getDistributionGroup();
 			final SpacePartitioner spacePartitioner = SpacePartitionerCache
@@ -131,6 +135,7 @@ public final class KeyClientQuery implements ClientQuery {
 					.getStorageRegistry();
 
 			final List<TupleStoreName> localTables = regionIdMapper.getAllLocalTables(requestTable);
+			QueryHelper.checkRequestedRegions(routingHeader, localTables);
 
 			// Are some tables unknown and needs to be created?
 			TupleStoreManagerRegistryHelper.createMissingTables(requestTable, storageRegistry,
@@ -145,12 +150,11 @@ public final class KeyClientQuery implements ClientQuery {
 			}
 
 			removeDuplicates(localTables);
-		} catch (BBoxDBException | StorageManagerException e) {
-			logger.error("Got an exception while fetching tuples for key " + key, e);
-			tuplesForKey.clear();
+		} catch (StorageManagerException e) {
+			throw new BBoxDBException(e);
 		} catch (InterruptedException e) {
-			logger.error("Got an exception while fetching tuples for key " + key, e);
-			tuplesForKey.clear();
+			Thread.currentThread().interrupt();
+			throw new BBoxDBException(e);
 		}
 	}
 

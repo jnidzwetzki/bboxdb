@@ -18,6 +18,9 @@
 package org.bboxdb.network.server.query;
 
 import java.io.IOException;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 import org.bboxdb.distribution.zookeeper.TupleStoreAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
@@ -25,6 +28,7 @@ import org.bboxdb.distribution.zookeeper.ZookeeperException;
 import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.packets.PacketEncodeException;
 import org.bboxdb.network.packets.response.ErrorResponse;
+import org.bboxdb.network.routing.RoutingHeader;
 import org.bboxdb.network.server.connection.ClientConnectionHandler;
 import org.bboxdb.storage.StorageManagerException;
 import org.bboxdb.storage.entity.TupleStoreConfiguration;
@@ -78,6 +82,33 @@ public class QueryHelper {
 		return storageRegistry.createTableIfNotExist(tupleStoreName, config);
 	}
 
+
+	/**
+	 * Check that all regions that are requested by the client are stored on this node. 
+	 * The client might use an outdated routing, e.g., when a region was split. In this case, 
+	 * the query has to fail and the client has to retry it with an updated routing.
+	 * 
+	 * @param routingHeader
+	 * @param localTables
+	 * @throws BBoxDBException
+	 */
+	public static void checkRequestedRegions(final RoutingHeader routingHeader, 
+			final List<TupleStoreName> localTables) throws BBoxDBException {
+		
+		if(! routingHeader.isRoutedPackage() || routingHeader.getHopCount() == 0) {
+			return;
+		}
+		
+		final Set<Long> missingRegions = new HashSet<>(
+				routingHeader.getRoutingHop().getDistributionRegions().keySet());
+		
+		localTables.forEach(t -> missingRegions.remove(t.getRegionId().getAsLong()));
+		
+		if(! missingRegions.isEmpty()) {
+			throw new BBoxDBException("The requested regions " + missingRegions 
+					+ " are not available on this node");
+		}
+	}
 
 	/**
 	 * Handle a non existing table

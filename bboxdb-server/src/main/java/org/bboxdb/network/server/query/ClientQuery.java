@@ -20,6 +20,7 @@ package org.bboxdb.network.server.query;
 import java.io.Closeable;
 import java.io.IOException;
 
+import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.packets.PacketEncodeException;
 
 public interface ClientQuery extends Closeable {
@@ -30,8 +31,10 @@ public interface ClientQuery extends Closeable {
 	 * @return
 	 * @throws PacketEncodeException 
 	 * @throws IOException 
+	 * @throws BBoxDBException when the result can not be computed completely
 	 */
-	public void fetchAndSendNextTuples(short packageSequence) throws IOException, PacketEncodeException;
+	public void fetchAndSendNextTuples(short packageSequence) 
+			throws IOException, PacketEncodeException, BBoxDBException;
 
 	/**
 	 * Is the current query done
