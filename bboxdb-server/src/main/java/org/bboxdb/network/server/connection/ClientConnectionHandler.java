@@ -669,6 +669,14 @@ public class ClientConnectionHandler extends ExceptionSafeRunnable {
 
 			@Override
 			protected void afterExceptionHook() {
+				
+				// Remove the failed query, the client reuses the sequence number
+				final ClientQuery failedQuery = activeQueries.remove(querySequence);
+				
+				if(failedQuery != null) {
+					failedQuery.close();
+				}
+				
 				try {
 					writeResultPackage(new ErrorResponse(packageSequence, ErrorMessages.ERROR_EXCEPTION));
 				} catch (IOException | PacketEncodeException e) {
