@@ -21,6 +21,8 @@ import java.io.RandomAccessFile;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import org.bboxdb.commons.Pair;
 import org.bboxdb.commons.math.Hyperrectangle;
@@ -44,6 +46,12 @@ public final class RTreeBuilder implements SpatialIndexBuilder {
 	 * The max size of a child node
 	 */
 	protected int maxNodeSize;
+
+	/**
+	 * The lock of the tree. The index of a memtable is read by queries while new entries
+	 * are inserted. Without the lock, a query could see a partially split node.
+	 */
+	private final ReadWriteLock lock = new ReentrantReadWriteLock();
 
 	/**
 	 * The default max node size
@@ -84,8 +92,14 @@ public final class RTreeBuilder implements SpatialIndexBuilder {
 
 	@Override
 	public void writeToFile(final RandomAccessFile randomAccessFile) throws StorageManagerException {
-		final RTreeSerializer rTreeSerializer = new RTreeSerializer(rootNode, maxNodeSize);
-		rTreeSerializer.writeToStream(randomAccessFile);
+		lock.readLock().lock();
+
+		try {
+			final RTreeSerializer rTreeSerializer = new RTreeSerializer(rootNode, maxNodeSize);
+			rTreeSerializer.writeToStream(randomAccessFile);
+		} finally {
+			lock.readLock().unlock();
+		}
 	}
 
 	@Override
@@ -115,8 +129,14 @@ public final class RTreeBuilder implements SpatialIndexBuilder {
 			return false;
 		}
 
-		final RTreeDirectoryNode childNode = insert(rootNode, entry);
-		adjustTree(childNode);
+		lock.writeLock().lock();
+
+		try {
+			final RTreeDirectoryNode childNode = insert(rootNode, entry);
+			adjustTree(childNode);
+		} finally {
+			lock.writeLock().unlock();
+		}
 
 		return true;
 	}
@@ -229,7 +249,13 @@ public final class RTreeBuilder implements SpatialIndexBuilder {
 
 	@Override
 	public List<? extends SpatialIndexEntry> getEntriesForRegion(final Hyperrectangle boundingBox) {
-		return rootNode.getEntriesForRegion(boundingBox);
+		lock.readLock().lock();
+
+		try {
+			return rootNode.getEntriesForRegion(boundingBox);
+		} finally {
+			lock.readLock().unlock();
+		}
 	}
 
 	/**

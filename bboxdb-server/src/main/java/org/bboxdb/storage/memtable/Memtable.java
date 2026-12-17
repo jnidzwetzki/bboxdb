@@ -19,7 +19,6 @@ package org.bboxdb.storage.memtable;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -114,7 +113,7 @@ public class Memtable implements BBoxDBService, ReadWriteTupleStore {
 	private final WriteAheadLogWriter walWriter;
 
 	/**
-	 * The key position map
+	 * The key position map (is read while new tuples are inserted)
 	 */
 	private final Map<String, Set<Integer>> keyPositions;
 
@@ -143,7 +142,7 @@ public class Memtable implements BBoxDBService, ReadWriteTupleStore {
 
 		this.usage = new AtomicInteger(0);
 		this.pendingDelete.set(false);
-		this.keyPositions = new HashMap<>();
+		this.keyPositions = new ConcurrentHashMap<>();
 	}
 
 	@Override

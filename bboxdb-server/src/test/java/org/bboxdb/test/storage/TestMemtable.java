@@ -18,8 +18,16 @@
 package org.bboxdb.test.storage;
 
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.bboxdb.commons.MicroSecondTimestampProvider;
 import org.bboxdb.commons.ObjectSerializer;
@@ -616,5 +624,61 @@ public class TestMemtable {
 		Assert.assertEquals(3, memtable.getSize());
 		memtable.deleteOnClose();
 		Assert.assertEquals(0, memtable.getSize());
+	}
+
+	/**
+	 * Read the memtable while new tuples are inserted. All tuples that are inserted before
+	 * the read is started have to be found.
+	 */
+	@Test(timeout=60000)
+	public void testReadDuringInsert() throws Exception {
+		final int tuples = 10_000;
+		final int readers = 3;
+		final Hyperrectangle space = new Hyperrectangle(0d, 1000d, 0d, 1000d);
+
+		final Memtable memtable = new Memtable(MEMTABLE_TABLE_NAME, tuples, Long.MAX_VALUE, null);
+		memtable.init();
+		memtable.acquire();
+
+		final AtomicInteger insertedTuples = new AtomicInteger(0);
+		final ExecutorService executor = Executors.newFixedThreadPool(readers);
+
+		try {
+			final List<Future<?>> futures = new ArrayList<>();
+
+			for(int i = 0; i < readers; i++) {
+				futures.add(executor.submit(() -> {
+					int expectedTuples;
+
+					do {
+						expectedTuples = insertedTuples.get();
+
+						final Set<String> foundKeys = new HashSet<>();
+						memtable.getAllTuplesInBoundingBox(space).forEachRemaining(t -> foundKeys.add(t.getKey()));
+
+						for(int key = 0; key < expectedTuples; key++) {
+							final String keyString = Integer.toString(key);
+							Assert.assertTrue("Not in the index: " + key, foundKeys.contains(keyString));
+							Assert.assertEquals("Not in the key map: " + key, 1, memtable.get(keyString).size());
+						}
+					} while(expectedTuples < tuples);
+				}));
+			}
+
+			final Random random = new Random(1);
+
+			for(int i = 0; i < tuples; i++) {
+				final double x = random.nextInt(1000);
+				final double y = random.nextInt(1000);
+				memtable.put(new Tuple(Integer.toString(i), new Hyperrectangle(x, x, y, y), "abc".getBytes()));
+				insertedTuples.incrementAndGet();
+			}
+
+			for(final Future<?> future : futures) {
+				future.get();
+			}
+		} finally {
+			executor.shutdownNow();
+		}
 	}
 }
