@@ -19,6 +19,7 @@ package org.bboxdb.test.distribution;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -29,11 +30,15 @@ import org.bboxdb.distribution.membership.MembershipConnectionService;
 import org.bboxdb.distribution.partitioner.DistributionRegionState;
 import org.bboxdb.distribution.partitioner.KDtreeSpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
+import org.bboxdb.distribution.partitioner.SpacePartitionerContext;
 import org.bboxdb.distribution.partitioner.regionsplit.RegionMerger;
 import org.bboxdb.distribution.region.DistributionRegion;
+import org.bboxdb.distribution.region.DistributionRegionIdMapper;
 import org.bboxdb.distribution.zookeeper.DistributionGroupAdapter;
+import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClient;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
+import org.bboxdb.distribution.zookeeper.ZookeeperException;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.bboxdb.storage.entity.TupleStoreConfiguration;
@@ -179,6 +184,69 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 		// The merged region is deleted, so the new tuple has to be stored in the child
 		final TupleStoreName childTable = getLocalTable(getChildForTuple(TUPLES));
 		Assert.assertEquals(1, registry.getTupleStoreManager(childTable).get(Integer.toString(TUPLES)).size());
+	}
+
+	/**
+	 * One of the children can not be deleted after the merge. The other child is already 
+	 * deleted, so the merged region has to be used.
+	 */
+	@Test(timeout=60000)
+	public void testFailedDeleteKeepsData() throws Exception {
+		createSplitRegion(ZookeeperClientFactory.getLocalInstanceName());
+
+		final DistributionRegionAdapter adapter = getAdapterSpy();
+		Mockito.doThrow(new ZookeeperException("Delete failed")).when(adapter).deleteChild(children.get(1));
+
+		new RegionMerger(registry).mergeRegion(children, getSpacePartitioner(adapter), registry);
+
+		Mockito.verify(adapter).deleteChild(children.get(0));
+		Mockito.verify(adapter).deleteChild(children.get(1));
+		Assert.assertEquals(DistributionRegionState.ACTIVE, adapter.getStateForDistributionRegion(parent));
+		spacePartitioner.waitUntilNodeStateIs(parent, DistributionRegionState.ACTIVE);
+
+		final TupleStoreManager parentTable = registry.getTupleStoreManager(getLocalTable(parent));
+
+		for(int i = 0; i < TUPLES; i++) {
+			Assert.assertEquals(1, parentTable.get(Integer.toString(i)).size());
+		}
+	}
+
+	/**
+	 * The merged region can not be activated, so the merge has to be
+	 * reverted and the data of the children must not be deleted
+	 */
+	@Test(timeout=60000)
+	public void testFailedActivationKeepsData() throws Exception {
+		createSplitRegion(ZookeeperClientFactory.getLocalInstanceName());
+
+		final DistributionRegionAdapter adapter = getAdapterSpy();
+		Mockito.doThrow(new ZookeeperException("Update failed")).when(adapter)
+			.setStateForDistributionRegion(parent, DistributionRegionState.ACTIVE);
+
+		new RegionMerger(registry).mergeRegion(children, getSpacePartitioner(adapter), registry);
+
+		checkMergeIsReverted();
+	}
+
+	/**
+	 * Get an adapter whose methods can be replaced
+	 */
+	private DistributionRegionAdapter getAdapterSpy() {
+		return Mockito.spy(ZookeeperClientFactory.getZookeeperClient().getDistributionRegionAdapter());
+	}
+
+	/**
+	 * Get a space partitioner that uses the given adapter
+	 */
+	private KDtreeSpacePartitioner getSpacePartitioner(final DistributionRegionAdapter adapter) {
+		final ZookeeperClient zookeeperClient = Mockito.mock(ZookeeperClient.class);
+		Mockito.when(zookeeperClient.getDistributionRegionAdapter()).thenReturn(adapter);
+
+		final KDtreeSpacePartitioner result = new KDtreeSpacePartitioner();
+		result.init(new SpacePartitionerContext("", TEST_GROUP, zookeeperClient, new HashSet<>(),
+				new DistributionRegionIdMapper(TEST_GROUP)));
+
+		return result;
 	}
 
 	/**

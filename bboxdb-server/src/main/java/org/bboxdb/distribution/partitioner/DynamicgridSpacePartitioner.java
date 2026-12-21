@@ -188,23 +188,6 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 
 
 	@Override
-	public void mergeComplete(final List<DistributionRegion> source, final DistributionRegion destination) 
-			throws BBoxDBException {
-		
-		try {			
-			for(final DistributionRegion childRegion : source) {
-				logger.info("Merge done deleting: {}", childRegion.getIdentifier());
-				distributionRegionZookeeperAdapter.deleteChild(childRegion);
-			}
-			
-			distributionRegionZookeeperAdapter.setStateForDistributionRegion(destination, 
-					DistributionRegionState.ACTIVE);
-		} catch (ZookeeperException e) {
-			throw new BBoxDBException(e);
-		}
-	}
-
-	@Override
 	public void mergeFailed(final List<DistributionRegion> source, final DistributionRegion destination) 
 			throws BBoxDBException {
 		

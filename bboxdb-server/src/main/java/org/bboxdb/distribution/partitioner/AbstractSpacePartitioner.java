@@ -199,6 +199,31 @@ public abstract class AbstractSpacePartitioner implements SpacePartitioner {
 			throw new BBoxDBException(e);
 		}
 	}
+	@Override
+	public void mergeComplete(final List<DistributionRegion> source, 
+			final DistributionRegion destination) throws BBoxDBException {
+		
+		// The merge is done as soon as the destination is active. When this fails, the 
+		// merge can be reverted because all source regions still exist.
+		try {
+			distributionRegionZookeeperAdapter.setStateForDistributionRegion(destination, 
+					DistributionRegionState.ACTIVE);
+		} catch (ZookeeperException e) {
+			throw new BBoxDBException(e);
+		}
+		
+		// From now on, the merge must not be reverted. Otherwise, the data of the already 
+		// deleted source regions would be lost.
+		for(final DistributionRegion sourceRegion : source) {
+			try {
+				logger.info("Merge done deleting: {}", sourceRegion.getIdentifier());
+				distributionRegionZookeeperAdapter.deleteChild(sourceRegion);
+			} catch (Exception e) {
+				logger.error("Unable to delete region after merge: " + sourceRegion.getIdentifier(), e);
+			}
+		}
+	}
+
 	
 	@Override
 	public void splitFailed(final DistributionRegion sourceRegion, final List<DistributionRegion> destination)
