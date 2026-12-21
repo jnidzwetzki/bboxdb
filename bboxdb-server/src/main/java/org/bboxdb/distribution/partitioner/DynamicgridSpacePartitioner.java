@@ -98,8 +98,6 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 			final String child2Path = distributionRegionZookeeperAdapter.createNewChild(parentPath, 
 					childNumber + 2, rightBoundingBox, fullname);
 
-			// Update state
-			distributionRegionZookeeperAdapter.setStateForDistributionGroup(sourcePath, DistributionRegionState.SPLITTING);
 			final Predicate<DistributionRegion> predicate = (r) -> r.getDirectChildren().size() == oldNumberOfhildren + 2;
 			DistributionRegionSyncerHelper.waitForPredicate(predicate, parent, distributionRegionSyncer);
 						
@@ -115,6 +113,14 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 			final DistributionRegion root = regionToSplit.getRootRegion();
 			final DistributionRegion region1 = distributionRegionZookeeperAdapter.getNodeForPath(root, child1Path);
 			final DistributionRegion region2 = distributionRegionZookeeperAdapter.getNodeForPath(root, child2Path);
+
+			// The new regions have to accept writes, before the writes are redirected
+			distributionRegionZookeeperAdapter.setStateForDistributionGroup(child1Path, DistributionRegionState.ACTIVE);
+			distributionRegionZookeeperAdapter.setStateForDistributionGroup(child2Path, DistributionRegionState.ACTIVE);
+			waitUntilNodeStateIs(region1, DistributionRegionState.ACTIVE);
+			waitUntilNodeStateIs(region2, DistributionRegionState.ACTIVE);
+
+			distributionRegionZookeeperAdapter.setStateForDistributionGroup(sourcePath, DistributionRegionState.SPLITTING);
 
 			return Arrays.asList(region1, region2);
 		} catch (ZookeeperException | ZookeeperNotFoundException e) {

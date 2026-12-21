@@ -176,6 +176,12 @@ public class TestDynamicgridSpacePartitioner extends BBoxDBTestEnvironment {
 		final List<DistributionRegion> newRegions = spacePartitioner.splitRegion(regionToSplit, samples);
 		Assert.assertEquals(2, newRegions.size());
 
+		// During the split, new tuples are stored in the new regions
+		spacePartitioner.waitUntilNodeStateIs(regionToSplit, DistributionRegionState.SPLITTING);
+		for(final DistributionRegion region : newRegions) {
+			Assert.assertEquals(DistributionRegionState.ACTIVE, region.getState());
+		}
+
 		final List<DistributionRegion> regions1 = regionToSplit.getParent().getThisAndChildRegions();
 		System.out.println("---> testSplitAndMergeRegion:Test-Debug (1): " + regions1);
 		final int newChilden1 = regions1.size();
