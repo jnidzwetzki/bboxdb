@@ -21,7 +21,17 @@ import java.util.EnumSet;
 
 public enum DistributionRegionHandlingFlag {
 	
-	STREAMING_ONLY(1<<0);
+	/**
+	 * Only execute the continuous queries, don't store the tuple
+	 */
+	STREAMING_ONLY(1<<0),
+	
+	/**
+	 * The data of the region is currently redistributed (split or merge). The tuple is also
+	 * written to the new regions, but it has to be stored in the old region as well. Otherwise,
+	 * it is lost when the redistribution fails and the old region is used again.
+	 */
+	REDISTRIBUTION_SOURCE(1<<1);
 	
     private final int statusFlagValue;
 	

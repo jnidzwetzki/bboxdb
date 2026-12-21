@@ -203,13 +203,14 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 			throws BBoxDBException {
 		
 		try {
-			distributionRegionZookeeperAdapter.deleteChild(destination);
-			
+			// Activate the regions first, so there is always a region that accepts new writes
 			for(final DistributionRegion childRegion : source) {
 				distributionRegionZookeeperAdapter.setStateForDistributionRegion(childRegion, 
 						DistributionRegionState.ACTIVE);
 				
 			}
+			
+			distributionRegionZookeeperAdapter.deleteChild(destination);
 		} catch (ZookeeperException e) {
 			throw new BBoxDBException(e);
 		}		

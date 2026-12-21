@@ -19,11 +19,9 @@ package org.bboxdb.test.distribution;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.allocator.DummyResourceAllocator;
 import org.bboxdb.distribution.membership.BBoxDBInstance;
 import org.bboxdb.distribution.membership.BBoxDBInstanceManager;
@@ -34,16 +32,10 @@ import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
 import org.bboxdb.distribution.partitioner.regionsplit.RegionMerger;
 import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.zookeeper.DistributionGroupAdapter;
-import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClient;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
-import org.bboxdb.network.client.BBoxDBClient;
-import org.bboxdb.network.client.connection.BBoxDBConnection;
-import org.bboxdb.network.client.future.client.EmptyResultFuture;
-import org.bboxdb.network.client.future.client.FutureRetryPolicy;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
-import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreConfiguration;
 import org.bboxdb.storage.entity.TupleStoreName;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManager;
@@ -51,7 +43,6 @@ import org.bboxdb.storage.tuplestore.manager.TupleStoreManagerRegistry;
 import org.bboxdb.storage.util.EnvironmentHelper;
 import org.bboxdb.test.BBoxDBTestEnvironment;
 import org.bboxdb.test.BBoxDBTestHelper;
-import org.bboxdb.test.TestFuture;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Test;
@@ -156,16 +147,24 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 	public void testFailedNetworkWriteKeepsData() throws Exception {
 		createSplitRegion(ZookeeperClientFactory.getLocalInstanceName(), FAKE_INSTANCES.get(0));
 
-		final BBoxDBClient client = Mockito.mock(BBoxDBClient.class);
-		Mockito.when(client.put(Mockito.anyString(), Mockito.any(Tuple.class)))
-			.thenAnswer(i -> new EmptyResultFuture(() -> Arrays.asList(TestFuture.getFailingNetworkFuture()),
-					FutureRetryPolicy.RETRY_POLICY_NONE));
+		final AtomicBoolean inserted = new AtomicBoolean(false);
 
-		final BBoxDBConnection connection = Mockito.mock(BBoxDBConnection.class);
-		Mockito.when(connection.getBboxDBClient()).thenReturn(client);
+		// Insert a new tuple during the merge
+		final MembershipConnectionService connectionService 
+			= RedistributionTestHelper.getFailingConnectionService(() -> {
 
-		final MembershipConnectionService connectionService = Mockito.mock(MembershipConnectionService.class);
-		Mockito.when(connectionService.getConnectionForInstance(Mockito.any())).thenReturn(connection);
+			if(inserted.getAndSet(true)) {
+				return;
+			}
+
+			for(final DistributionRegion child : children) {
+				while(child.getState() != DistributionRegionState.MERGING_CHILDREN) {
+					Thread.sleep(10);
+				}
+			}
+
+			RedistributionTestHelper.insertTuple(RedistributionTestHelper.buildTuple(TUPLES), TABLE, parent, registry);
+		});
 
 		try(final MockedStatic<MembershipConnectionService> service
 				= Mockito.mockStatic(MembershipConnectionService.class)) {
@@ -174,8 +173,12 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 			new RegionMerger(registry).mergeRegion(children, spacePartitioner, registry);
 		}
 
-		Mockito.verify(client, Mockito.atLeastOnce()).put(Mockito.anyString(), Mockito.any(Tuple.class));
+		Assert.assertTrue(inserted.get());
 		checkMergeIsReverted();
+
+		// The merged region is deleted, so the new tuple has to be stored in the child
+		final TupleStoreName childTable = getLocalTable(getChildForTuple(TUPLES));
+		Assert.assertEquals(1, registry.getTupleStoreManager(childTable).get(Integer.toString(TUPLES)).size());
 	}
 
 	/**
@@ -214,16 +217,16 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 			createAndSplitGroup((short) instances.length);
 		}
 
-		moveRegion(parent, instances);
-		moveRegion(children.get(0), instances);
-		moveRegion(children.get(1), instances);
+		RedistributionTestHelper.moveRegion(parent, instances);
+		RedistributionTestHelper.moveRegion(children.get(0), instances);
+		RedistributionTestHelper.moveRegion(children.get(1), instances);
 
 		registry = new TupleStoreManagerRegistry();
 		registry.init();
 
 		for(int i = 0; i < TUPLES; i++) {
 			registry.createTableIfNotExist(getLocalTable(getChildForTuple(i)), new TupleStoreConfiguration())
-				.put(buildTuple(i));
+				.put(RedistributionTestHelper.buildTuple(i));
 		}
 	}
 
@@ -259,32 +262,11 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 	}
 
 	/**
-	 * Store the region on the given instances
-	 */
-	private static void moveRegion(final DistributionRegion region, final BBoxDBInstance... instances)
-			throws Exception {
-
-		final DistributionRegionAdapter adapter = ZookeeperClientFactory.getZookeeperClient()
-				.getDistributionRegionAdapter();
-
-		for(final BBoxDBInstance instance : adapter.getSystemsForDistributionRegion(region)) {
-			adapter.deleteSystemFromDistributionRegion(region, instance);
-		}
-
-		final Set<BBoxDBInstance> newInstances = new HashSet<>(Arrays.asList(instances));
-		adapter.allocateSystemsToRegion(adapter.getZookeeperPathForDistributionRegion(region), newInstances);
-
-		while(! new HashSet<>(region.getSystems()).equals(newInstances)) {
-			Thread.sleep(100);
-		}
-	}
-
-	/**
 	 * Get the child region for the tuple
 	 */
 	private DistributionRegion getChildForTuple(final int id) {
 		return children.stream()
-				.filter(r -> r.getConveringBox().intersects(buildTuple(id).getBoundingBox()))
+				.filter(r -> r.getConveringBox().intersects(RedistributionTestHelper.buildTuple(id).getBoundingBox()))
 				.findFirst()
 				.orElseThrow(() -> new IllegalStateException("No region for tuple " + id));
 	}
@@ -294,13 +276,5 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 	 */
 	private static TupleStoreName getLocalTable(final DistributionRegion region) {
 		return TABLE.cloneWithDifferntRegionId(region.getRegionId());
-	}
-
-	/**
-	 * Build a test tuple
-	 */
-	private static Tuple buildTuple(final int id) {
-		final double pos = id;
-		return new Tuple(Integer.toString(id), new Hyperrectangle(pos, pos, pos, pos), "value".getBytes());
 	}
 }

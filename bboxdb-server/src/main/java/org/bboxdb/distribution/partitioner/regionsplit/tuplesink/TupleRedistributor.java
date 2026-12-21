@@ -136,7 +136,8 @@ public final class TupleRedistributor {
 				logger.info("Redistributing data to local table {}", localTableName.getFullname());
 			} else {
 				final BBoxDBConnection connection = membershipConnectionService.getConnectionForInstance(instance);				
-				final NetworkTupleSink tupleSink = new NetworkTupleSink(tupleStoreName, connection);
+				final NetworkTupleSink tupleSink = new NetworkTupleSink(tupleStoreName, connection, 
+						instance, distributionRegion.getRegionId());
 				sinks.add(tupleSink);
 				logger.info("Redistributing data to remote system {}", instance.getInetSocketAddress());
 			}

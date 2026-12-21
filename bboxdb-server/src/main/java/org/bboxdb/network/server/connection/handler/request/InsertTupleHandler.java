@@ -256,11 +256,17 @@ public class InsertTupleHandler implements RequestHandler {
 				}
 				
 				final Hyperrectangle tupleBBox = tuple.getBoundingBox();
+				final boolean redistributionSource = localTable.getValue().contains(DistributionRegionHandlingFlag.REDISTRIBUTION_SOURCE);
 				final boolean storeOnDisk = ! localTable.getValue().contains(DistributionRegionHandlingFlag.STREAMING_ONLY);
 				
 				if(space.get().intersects(tupleBBox)) {
 					final TupleStoreManager storageManager = storageRegistry.getTupleStoreManager(localTable.getKey());
-					storageManager.put(tuple, storeOnDisk, true);
+					
+					if(redistributionSource) {
+						storageManager.putIntoRedistributionSource(tuple);
+					} else {
+						storageManager.put(tuple, storeOnDisk, true);
+					}
 				} else { 
 					logger.debug("Not inserting into region {} because {} not insertect {}", regionid, 
 							tupleBBox, space);

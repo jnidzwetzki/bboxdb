@@ -17,9 +17,16 @@
  *******************************************************************************/
 package org.bboxdb.distribution.partitioner.regionsplit.tuplesink;
 
-import org.bboxdb.misc.BBoxDBException;
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.HashMap;
+
+import org.bboxdb.distribution.membership.BBoxDBInstance;
 import org.bboxdb.network.client.connection.BBoxDBConnection;
 import org.bboxdb.network.client.tools.FixedSizeFutureStore;
+import org.bboxdb.network.routing.DistributionRegionHandlingFlag;
+import org.bboxdb.network.routing.RoutingHeader;
+import org.bboxdb.network.routing.RoutingHop;
 import org.bboxdb.storage.StorageManagerException;
 import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreName;
@@ -30,6 +37,12 @@ public class NetworkTupleSink extends AbstractTupleSink {
 	 * The connection to spread data too
 	 */
 	private final BBoxDBConnection connection;
+	
+	/**
+	 * The tuples are only written to the destination region. The regular routing would 
+	 * also write them to the source region, when it is stored on the same system.
+	 */
+	private final RoutingHeader routingHeader;
 	
 	/**
 	 * The max number of not yet confirmed writes
@@ -46,9 +59,16 @@ public class NetworkTupleSink extends AbstractTupleSink {
 	 */
 	private volatile String writeError = null;
 
-	public NetworkTupleSink(final TupleStoreName tablename, final BBoxDBConnection connection) {
+	public NetworkTupleSink(final TupleStoreName tablename, final BBoxDBConnection connection,
+			final BBoxDBInstance instance, final long regionId) {
+		
 		super(tablename);
 		this.connection = connection;
+		
+		final RoutingHop routingHop = new RoutingHop(instance, new HashMap<>());
+		routingHop.addRegion(regionId, EnumSet.noneOf(DistributionRegionHandlingFlag.class));
+		this.routingHeader = new RoutingHeader((short) 0, Arrays.asList(routingHop));
+		
 		this.pendingWrites = new FixedSizeFutureStore(MAX_PENDING_WRITES, false);
 		this.pendingWrites.addFailedFutureCallback(f -> {
 			if(writeError == null) {
@@ -61,12 +81,7 @@ public class NetworkTupleSink extends AbstractTupleSink {
 	public void sinkTuple(final Tuple tuple) throws StorageManagerException {
 		sinkedTuples++;
 		
-		try {
-			pendingWrites.put(connection.getBboxDBClient().put(tablename, tuple));
-		} catch (BBoxDBException e) {
-			throw new StorageManagerException(e);
-		}
-		
+		pendingWrites.put(connection.getBboxDBClient().insertTuple(tablename, tuple, routingHeader));
 		throwExceptionOnWriteError();
 	}
 	

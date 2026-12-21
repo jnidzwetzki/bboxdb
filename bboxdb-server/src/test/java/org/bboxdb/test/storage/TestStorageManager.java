@@ -102,20 +102,18 @@ public class TestStorageManager {
 	}
 
 	/**
-	 * A memtable flush that is rejected in the read only mode has to be 
-	 * performed when the manager is writable again
+	 * A table that is redistributed is in read only mode, but it has to store new
+	 * tuples and to flush them. 
 	 */
 	@Test(timeout=60000)
-	public void testFlushAfterReadOnly() throws Exception {
+	public void testPutIntoRedistributionSource() throws Exception {
 		final Tuple tuple = new Tuple("1", Hyperrectangle.FULL_SPACE, "abc".getBytes());
-		storageManager.put(tuple);
 		
 		storageManager.setToReadOnly();
-		storageManager.initNewMemtable();
-		Thread.sleep(1000);
-		Assert.assertTrue(storageManager.getSstableFacades().isEmpty());
+		Assert.assertThrows(RejectedException.class, () -> storageManager.put(tuple));
 		
-		storageManager.setToReadWrite();
+		storageManager.putIntoRedistributionSource(tuple);
+		storageManager.initNewMemtable();
 		
 		while(storageManager.getSstableFacades().isEmpty()) {
 			Thread.sleep(100);

@@ -110,11 +110,6 @@ public class TupleStoreManager implements BBoxDBService {
 	protected final BlockingQueueWithSingleExecutor callbackExecutor;
 	
 	/**
-	 * The memtables that could not be flushed because the manager was in read only mode
-	 */
-	private final List<Memtable> rejectedMemtables = new ArrayList<>();
-	
-	/**
 	 * The get performance counter
 	 */
 	private final static Summary getRequestLatency = Summary.build()
@@ -320,37 +315,9 @@ public class TupleStoreManager implements BBoxDBService {
 	 * Set the mode to read only
 	 */
 	public void setToReadWrite() {
-		final List<Memtable> memtablesToFlush;
-		
-		synchronized (rejectedMemtables) {
-			if(tupleStoreInstances.getState() != TupleStoreManagerState.READ_WRITE) {
-				// Set the flush mode to read write
-				tupleStoreInstances.setReadWrite();
-			}
-			
-			memtablesToFlush = new ArrayList<>(rejectedMemtables);
-			rejectedMemtables.clear();
-		}
-		
-		memtablesToFlush.forEach(m -> storage.scheduleMemtableFlush(
-				new MemtableAndTupleStoreManagerPair(m, this)));
-	}
-	
-	/**
-	 * Remember a memtable that could not be flushed in the read only mode. The 
-	 * flush is performed as soon as the manager is set to read write again.
-	 * 
-	 * @param memtable
-	 * @return false if the manager is not in read only mode
-	 */
-	public boolean addRejectedMemtable(final Memtable memtable) {
-		synchronized (rejectedMemtables) {
-			if(tupleStoreInstances.getState() != TupleStoreManagerState.READ_ONLY) {
-				return false;
-			}
-			
-			rejectedMemtables.add(memtable);
-			return true;
+		if(tupleStoreInstances.getState() != TupleStoreManagerState.READ_WRITE) {
+			// Set the flush mode to read write
+			tupleStoreInstances.setReadWrite();
 		}
 	}
 
@@ -765,6 +732,30 @@ public class TupleStoreManager implements BBoxDBService {
 	public void put(final Tuple tuple, final boolean storeOnDisk,
 			final boolean runCallbacks) throws StorageManagerException, RejectedException {
 
+		put(tuple, storeOnDisk, runCallbacks, false);
+	}
+
+	/**
+	 * Store a tuple in a table whose data is currently redistributed (split or merge). The 
+	 * tuple is also written to the new regions, so it can be accepted in read only mode.
+	 * 
+	 * @param tuple
+	 * @throws StorageManagerException
+	 * @throws RejectedException
+	 */
+	public void putIntoRedistributionSource(final Tuple tuple) throws StorageManagerException, RejectedException {
+		put(tuple, true, true, true);
+	}
+
+	/**
+	 * Store a new tuple
+	 * @param tuple
+	 * @throws StorageManagerException
+	 * @throws RejectedException
+	 */
+	private void put(final Tuple tuple, final boolean storeOnDisk, final boolean runCallbacks, 
+			final boolean ignoreReadOnly) throws StorageManagerException, RejectedException {
+
 		if(! serviceState.isInRunningState()) {
 			throw new StorageManagerException("Storage manager is not ready: "
 					+ tupleStoreName.getFullname()
@@ -775,7 +766,7 @@ public class TupleStoreManager implements BBoxDBService {
 			// Ensure that only one memtable is newly created			
 			if(storeOnDisk && tuple.isPersistentTuple()) {
 				
-				if(tupleStoreInstances.getState() == TupleStoreManagerState.READ_ONLY) {
+				if(! ignoreReadOnly && tupleStoreInstances.getState() == TupleStoreManagerState.READ_ONLY) {
 					throw new RejectedException("Storage manager is in read only state: " + tupleStoreName);
 				}
 				
@@ -839,7 +830,10 @@ public class TupleStoreManager implements BBoxDBService {
 
 
 	/**
-	 * Replace memtable delegate
+	 * Replace memtable delegate. Memtables are also flushed in read only mode, because a
+	 * table accepts writes while its data is redistributed. After the storages are closed, 
+	 * the flush is rejected.
+	 * 
 	 * @param memtable
 	 * @param sstableFacade
 	 * @throws RejectedException
@@ -847,8 +841,9 @@ public class TupleStoreManager implements BBoxDBService {
 	public void replaceMemtableWithSSTable(final Memtable memtable, final SSTableFacade sstableFacade)
 			throws RejectedException {
 
-		if(tupleStoreInstances.getState() == TupleStoreManagerState.READ_ONLY) {
-			throw new RejectedException("Storage manager is in read only state: " + tupleStoreName);
+		if(tupleStoreInstances.getState() == TupleStoreManagerState.READ_ONLY 
+				&& ! serviceState.isInRunningState()) {
+			throw new RejectedException("Storage manager is closed: " + tupleStoreName);
 		}
 
 		tupleStoreInstances.replaceMemtableWithSSTable(memtable, sstableFacade);

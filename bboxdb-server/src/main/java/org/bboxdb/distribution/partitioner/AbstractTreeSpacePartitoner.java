@@ -126,14 +126,15 @@ public abstract class AbstractTreeSpacePartitoner extends AbstractSpacePartition
 			final DistributionRegion destination) throws BBoxDBException {
 		
 		try {
-			distributionRegionZookeeperAdapter.setStateForDistributionRegion(source.get(0).getParent(), 
-					DistributionRegionState.SPLIT);
-			
+			// Activate the children first, so there is always a region that accepts new writes
 			for(final DistributionRegion childRegion : source) {
 				distributionRegionZookeeperAdapter.setStateForDistributionRegion(childRegion, 
 						DistributionRegionState.ACTIVE);
 				
 			}
+			
+			distributionRegionZookeeperAdapter.setStateForDistributionRegion(source.get(0).getParent(), 
+					DistributionRegionState.SPLIT);
 		} catch (ZookeeperException e) {
 			throw new BBoxDBException(e);
 		}

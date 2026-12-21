@@ -18,9 +18,13 @@
 package org.bboxdb.test.distribution;
 
 import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.allocator.DummyResourceAllocator;
+import org.bboxdb.distribution.membership.BBoxDBInstance;
+import org.bboxdb.distribution.membership.MembershipConnectionService;
 import org.bboxdb.distribution.partitioner.DistributionRegionState;
 import org.bboxdb.distribution.partitioner.SpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
@@ -29,12 +33,14 @@ import org.bboxdb.distribution.partitioner.regionsplit.tuplesink.NetworkTupleSin
 import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
-import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.client.BBoxDBClient;
 import org.bboxdb.network.client.connection.BBoxDBConnection;
 import org.bboxdb.network.client.future.client.EmptyResultFuture;
 import org.bboxdb.network.client.future.client.FutureRetryPolicy;
 import org.bboxdb.network.client.future.network.NetworkOperationFutureImpl;
+import org.bboxdb.network.routing.DistributionRegionHandlingFlag;
+import org.bboxdb.network.routing.RoutingHeader;
+import org.bboxdb.network.routing.RoutingHop;
 import org.bboxdb.storage.StorageManagerException;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
@@ -49,6 +55,7 @@ import org.bboxdb.test.BBoxDBTestHelper;
 import org.bboxdb.test.TestFuture;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 public class TestRegionSplitter extends BBoxDBTestEnvironment {
@@ -62,6 +69,19 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 	 * The name of the test table
 	 */
 	private static final TupleStoreName TABLE = new TupleStoreName(TEST_GROUP + "_table");
+
+	/**
+	 * The destination of the network writes
+	 */
+	private static final BBoxDBInstance INSTANCE = new BBoxDBInstance("localhost:10000");
+	private static final long REGION_ID = 5;
+
+	/**
+	 * The redistributed tuples are only written to the destination region
+	 */
+	private static final RoutingHeader DESTINATION_ONLY = new RoutingHeader((short) 0, 
+			Arrays.asList(new RoutingHop(INSTANCE, Map.of(REGION_ID, 
+					EnumSet.noneOf(DistributionRegionHandlingFlag.class)))));
 
 	/**
 	 * The number of tuples in the region
@@ -101,7 +121,7 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 					localTable, new TupleStoreConfiguration());
 
 			for(int i = 0; i < TUPLES; i++) {
-				manager.put(buildTuple(i));
+				manager.put(RedistributionTestHelper.buildTuple(i));
 			}
 
 			new RegionSplitter(registry).splitRegion(region, spacePartitioner, registry);
@@ -124,8 +144,84 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 				Assert.assertEquals(1, manager.get(Integer.toString(i)).size());
 			}
 
-			manager.put(buildTuple(TUPLES));
+			manager.put(RedistributionTestHelper.buildTuple(TUPLES));
 			Assert.assertEquals(1, manager.get(Integer.toString(TUPLES)).size());
+		} finally {
+			registry.shutdown();
+		}
+	}
+
+	/**
+	 * A tuple is inserted during a split that fails. The new regions are deleted,
+	 * so the tuple has to be stored in the source region.
+	 */
+	@Test(timeout=60000)
+	public void testInsertDuringFailedSplit() throws Exception {
+		EnvironmentHelper.resetTestEnvironment();
+
+		final DistributionGroupConfiguration configuration = DistributionGroupConfigurationBuilder
+				.create(2)
+				.withReplicationFactor((short) 1)
+				.withPlacementStrategy(DummyResourceAllocator.class.getName(), "")
+				.build();
+
+		BBoxDBTestHelper.recreateDistributionGroup(null, TEST_GROUP, configuration, 2);
+
+		ZookeeperClientFactory.getZookeeperClient().getTupleStoreAdapter()
+			.writeTuplestoreConfiguration(TABLE, new TupleStoreConfiguration());
+
+		final SpacePartitioner spacePartitioner = SpacePartitionerCache.getInstance()
+				.getSpacePartitionerForGroupName(TEST_GROUP);
+		final DistributionRegion region = spacePartitioner.getRootNode();
+
+		// One child is also stored on the local instance, the other one on a fake instance
+		RedistributionTestHelper.moveRegion(region, ZookeeperClientFactory.getLocalInstanceName());
+
+		final TupleStoreManagerRegistry registry = new TupleStoreManagerRegistry();
+		registry.init();
+
+		try {
+			final TupleStoreManager manager = registry.createTableIfNotExist(
+					TABLE.cloneWithDifferntRegionId(region.getRegionId()), new TupleStoreConfiguration());
+
+			for(int i = 0; i < TUPLES; i++) {
+				manager.put(RedistributionTestHelper.buildTuple(i));
+			}
+
+			final AtomicBoolean inserted = new AtomicBoolean(false);
+
+			final MembershipConnectionService connectionService 
+				= RedistributionTestHelper.getFailingConnectionService(() -> {
+
+				if(inserted.getAndSet(true)) {
+					return;
+				}
+
+				while(region.getState() != DistributionRegionState.SPLITTING) {
+					Thread.sleep(10);
+				}
+
+				// The tuples belong to different children
+				RedistributionTestHelper.insertTuple(RedistributionTestHelper.buildTuple(-1), TABLE, region, registry);
+				RedistributionTestHelper.insertTuple(RedistributionTestHelper.buildTuple(TUPLES), TABLE, region, registry);
+			});
+
+			try(final MockedStatic<MembershipConnectionService> service
+					= Mockito.mockStatic(MembershipConnectionService.class)) {
+
+				service.when(MembershipConnectionService::getInstance).thenReturn(connectionService);
+				new RegionSplitter(registry).splitRegion(region, spacePartitioner, registry);
+			}
+
+			Assert.assertTrue(inserted.get());
+
+			while(! region.getDirectChildren().isEmpty()) {
+				Thread.sleep(100);
+			}
+
+			for(int i = -1; i <= TUPLES; i++) {
+				Assert.assertEquals("Tuple " + i, 1, manager.get(Integer.toString(i)).size());
+			}
 		} finally {
 			registry.shutdown();
 		}
@@ -135,11 +231,11 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 	 * A failed network write has to be reported
 	 */
 	@Test(timeout=60000, expected=StorageManagerException.class)
-	public void testFailedNetworkWrite() throws StorageManagerException, BBoxDBException {
+	public void testFailedNetworkWrite() throws StorageManagerException {
 		final NetworkTupleSink tupleSink = getNetworkTupleSink(TestFuture.getFailingNetworkFuture());
 
 		try {
-			tupleSink.sinkTuple(buildTuple(1));
+			tupleSink.sinkTuple(RedistributionTestHelper.buildTuple(1));
 		} catch(StorageManagerException e) {
 			Assert.fail("The error should be reported by waitForCompletion");
 		}
@@ -156,7 +252,7 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 				BBoxDBTestHelper.MOCKED_CONNECTION, () -> null);
 
 		final NetworkTupleSink tupleSink = getNetworkTupleSink(networkFuture);
-		tupleSink.sinkTuple(buildTuple(1));
+		tupleSink.sinkTuple(RedistributionTestHelper.buildTuple(1));
 
 		final Thread waiter = new Thread(() -> {
 			try {
@@ -177,25 +273,16 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 	/**
 	 * Build a network sink that uses the given future for the writes
 	 */
-	private static NetworkTupleSink getNetworkTupleSink(final NetworkOperationFutureImpl future)
-			throws BBoxDBException {
+	private static NetworkTupleSink getNetworkTupleSink(final NetworkOperationFutureImpl future) {
 
 		final BBoxDBClient client = Mockito.mock(BBoxDBClient.class);
-		Mockito.when(client.put(Mockito.anyString(), Mockito.any(Tuple.class)))
+		Mockito.when(client.insertTuple(Mockito.anyString(), Mockito.any(Tuple.class), Mockito.eq(DESTINATION_ONLY)))
 			.thenAnswer(i -> new EmptyResultFuture(() -> Arrays.asList(future),
 					FutureRetryPolicy.RETRY_POLICY_NONE));
 
 		final BBoxDBConnection connection = Mockito.mock(BBoxDBConnection.class);
 		Mockito.when(connection.getBboxDBClient()).thenReturn(client);
 
-		return new NetworkTupleSink(TABLE, connection);
-	}
-
-	/**
-	 * Build a test tuple
-	 */
-	private static Tuple buildTuple(final int id) {
-		final double pos = id;
-		return new Tuple(Integer.toString(id), new Hyperrectangle(pos, pos, pos, pos), "value".getBytes());
+		return new NetworkTupleSink(TABLE, connection, INSTANCE, REGION_ID);
 	}
 }

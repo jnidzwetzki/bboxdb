@@ -125,7 +125,7 @@ public class MemtableWriterRunnable extends ExceptionSafeRunnable {
 			memtable.deleteOnClose();
 			memtable.release();
 		}  catch (Throwable e) {
-			handleErrorDuringMemtableWrite(memtable, sstableManager, facade, e); 
+			handleErrorDuringMemtableWrite(facade, e); 
 		} finally {
 			// Release our aquire
 			memtable.release();
@@ -134,27 +134,19 @@ public class MemtableWriterRunnable extends ExceptionSafeRunnable {
 
 	/**
 	 * Handle and error during the memtable write
-	 * @param memtable
-	 * @param sstableManager
 	 * @param facade
 	 * @param e
 	 */
-	private void handleErrorDuringMemtableWrite(final Memtable memtable, 
-			final TupleStoreManager sstableManager, final SSTableFacade facade, final Throwable e) {
+	private void handleErrorDuringMemtableWrite(final SSTableFacade facade, final Throwable e) {
 		
 		// Delete thr written facade
 		if(facade != null) {
 			facade.deleteOnClose();
 		}
 		
-		if(sstableManager.addRejectedMemtable(memtable)) {
-			logger.debug("Rejected memtable write:", e);
-			return;
-		}
-		
-		// The manager became writable again after the write was rejected
+		// The table is closed
 		if(e instanceof RejectedException) {
-			flushMemtableToDisk(memtable, sstableManager);
+			logger.debug("Rejected memtable write:", e);
 			return;
 		}
 		

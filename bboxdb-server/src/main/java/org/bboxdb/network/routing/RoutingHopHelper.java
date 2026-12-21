@@ -83,9 +83,15 @@ public class RoutingHopHelper {
 		predicateMap.put(DistributionRegionHelper.PREDICATE_REGIONS_FOR_WRITE, writeOptions);
 		
 		// Ensure the tuple is also send to the in merging and splitting state regions to trigger 
-		// the continuous queries
+		// the continuous queries. In addition, the tuple is stored in these regions, to prevent a 
+		// data loss when the merge or split fails.
 		final EnumSet<DistributionRegionHandlingFlag> streamOptions = EnumSet.noneOf(DistributionRegionHandlingFlag.class);
 		streamOptions.addAll(extraOptions);
+		
+		if(! extraOptions.contains(DistributionRegionHandlingFlag.STREAMING_ONLY)) {
+			streamOptions.add(DistributionRegionHandlingFlag.REDISTRIBUTION_SOURCE);
+		}
+		
 		streamOptions.add(DistributionRegionHandlingFlag.STREAMING_ONLY);
 		predicateMap.put(DistributionRegionHelper.PREDICATE_REGIONS_FOR_STREAM, streamOptions);
 		
