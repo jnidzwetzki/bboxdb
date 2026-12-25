@@ -211,7 +211,7 @@ public final class RegionMerger {
 			final RangeQueryExecutor rangeQueryExecutor = new RangeQueryExecutor(tupleStoreName, 
 					queryBox, tupleConsumer, registry, ExecutionPolicy.ALL);
 
-			rangeQueryExecutor.performDataRead();
+			rangeQueryExecutor.performRedistributionRead(childRegion);
 			
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();

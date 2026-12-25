@@ -20,13 +20,18 @@ package org.bboxdb.network.server.connection.handler.query;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map.Entry;
 
 import org.bboxdb.commons.math.Hyperrectangle;
+import org.bboxdb.distribution.partitioner.regionsplit.RedistributionReadHelper;
 import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.packets.PacketEncodeException;
 import org.bboxdb.network.packets.request.QueryHyperrectangleRequest;
 import org.bboxdb.network.packets.response.ErrorResponse;
+import org.bboxdb.network.routing.DistributionRegionHandlingFlag;
+import org.bboxdb.network.routing.RoutingHeader;
 import org.bboxdb.network.server.connection.ClientConnectionHandler;
 import org.bboxdb.network.server.query.ErrorMessages;
 import org.bboxdb.network.server.query.QueryHelper;
@@ -36,8 +41,10 @@ import org.bboxdb.query.queryprocessor.OperatorTreeBuilder;
 import org.bboxdb.query.queryprocessor.operator.Operator;
 import org.bboxdb.query.queryprocessor.operator.SpatialIndexReadOperator;
 import org.bboxdb.query.queryprocessor.operator.UserDefinedFiltersOperator;
+import org.bboxdb.storage.StorageManagerException;
 import org.bboxdb.storage.entity.TupleStoreName;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManager;
+import org.bboxdb.storage.tuplestore.manager.TupleStoreManagerRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -69,6 +76,8 @@ public class HandleBoundingBoxQuery implements QueryHandler {
 			if(! QueryHelper.handleNonExstingTable(requestTable, packageSequence, clientConnectionHandler)) {
 				return;
 			}
+
+			prepareRedistributionRead(queryRequest, clientConnectionHandler.getStorageRegistry());
 
 			final List<UserDefinedFilterDefinition> udfs = queryRequest.getUdfs();
 			
@@ -104,9 +113,40 @@ public class HandleBoundingBoxQuery implements QueryHandler {
 
 			clientConnectionHandler.getActiveQueries().put(packageSequence, clientQuery);
 			clientConnectionHandler.sendNextResultsForQuery(packageSequence, packageSequence);
-		} catch (PacketEncodeException | BBoxDBException e) {
+		} catch (PacketEncodeException | BBoxDBException | StorageManagerException e) {
 			logger.warn("Got exception while handling query", e);
 			clientConnectionHandler.writeResultPackage(new ErrorResponse(packageSequence, ErrorMessages.ERROR_EXCEPTION));
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			clientConnectionHandler.writeResultPackage(new ErrorResponse(packageSequence, ErrorMessages.ERROR_EXCEPTION));
+		}
+	}
+
+	/**
+	 * Reject regular writes to all regions that are read by a merge
+	 *
+	 * @param queryRequest
+	 * @param registry
+	 * @throws BBoxDBException
+	 * @throws StorageManagerException
+	 * @throws InterruptedException
+	 */
+	private void prepareRedistributionRead(final QueryHyperrectangleRequest queryRequest,
+			final TupleStoreManagerRegistry registry) throws BBoxDBException, StorageManagerException, InterruptedException {
+
+		final RoutingHeader routingHeader = queryRequest.getRoutingHeader();
+
+		if(! routingHeader.isRoutedPackage() || routingHeader.getHopCount() == 0) {
+			return;
+		}
+
+		for(final Entry<Long, EnumSet<DistributionRegionHandlingFlag>> region
+				: routingHeader.getRoutingHop().getDistributionRegions().entrySet()) {
+
+			if(region.getValue().contains(DistributionRegionHandlingFlag.REDISTRIBUTION_READ)) {
+				RedistributionReadHelper.rejectRegularWrites(registry,
+						queryRequest.getTable().cloneWithDifferntRegionId(region.getKey()));
+			}
 		}
 	}
 }

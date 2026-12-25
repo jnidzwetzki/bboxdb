@@ -19,6 +19,7 @@ package org.bboxdb.test.distribution;
 
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -92,6 +93,18 @@ public class RedistributionTestHelper {
 				.orElseThrow(() -> new IllegalStateException("The tuple is not sent to the local instance"));
 
 		new LocalInsertTupleHandler().processInsertPackage(tuple, table, registry, localHop.getDistributionRegions());
+	}
+
+	/**
+	 * Insert the tuple like a client with an outdated routing, that writes only to the given region
+	 */
+	public static void insertTupleIntoRegion(final Tuple tuple, final TupleStoreName table,
+			final DistributionRegion region, final TupleStoreManagerRegistry registry) throws RejectedException {
+
+		final Map<Long, EnumSet<DistributionRegionHandlingFlag>> regions = new HashMap<>();
+		regions.put(region.getRegionId(), EnumSet.noneOf(DistributionRegionHandlingFlag.class));
+
+		new LocalInsertTupleHandler().processInsertPackage(tuple, table, registry, regions);
 	}
 
 	/**

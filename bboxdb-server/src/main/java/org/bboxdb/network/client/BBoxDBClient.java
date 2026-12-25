@@ -396,6 +396,21 @@ public final class BBoxDBClient implements BBoxDB {
 		final RoutingHeader routingHeader = RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
 				table, boundingBox, false, connection.getServerAddress());
 
+		return queryRectangle(table, boundingBox, udfs, routingHeader);
+	}
+
+	/**
+	 * Perform a bounding box query with the given routing
+	 *
+	 * @param table
+	 * @param boundingBox
+	 * @param udfs
+	 * @param routingHeader
+	 * @return
+	 */
+	public TupleListFuture queryRectangle(final String table, final Hyperrectangle boundingBox, 
+			final List<UserDefinedFilterDefinition> udfs, final RoutingHeader routingHeader) {
+
 		final Supplier<List<NetworkOperationFuture>> future
 			= getQueryBoundingBoxFuture(table, boundingBox, routingHeader, udfs);
 

@@ -31,7 +31,13 @@ public enum DistributionRegionHandlingFlag {
 	 * written to the new regions, but it has to be stored in the old region as well. Otherwise,
 	 * it is lost when the redistribution fails and the old region is used again.
 	 */
-	REDISTRIBUTION_SOURCE(1<<1);
+	REDISTRIBUTION_SOURCE(1<<1),
+	
+	/**
+	 * The data of the region is read to merge it into another region. Regular writes to the 
+	 * region have to be rejected from now on, they would be missing in the merged region.
+	 */
+	REDISTRIBUTION_READ(1<<2);
 	
     private final int statusFlagValue;
 	

@@ -302,9 +302,10 @@ public class TupleStoreManager implements BBoxDBService {
 	}
 
 	/**
-	 * Set the mode to read only
+	 * Set the mode to read only. All writes that are already accepted are completed
+	 * when the method returns.
 	 */
-	public void setToReadOnly() {
+	public synchronized void setToReadOnly() {
 		if(tupleStoreInstances.getState() != TupleStoreManagerState.READ_ONLY) {
 			// Set the flush mode to read only
 			tupleStoreInstances.setReadOnly();
@@ -766,11 +767,11 @@ public class TupleStoreManager implements BBoxDBService {
 			// Ensure that only one memtable is newly created			
 			if(storeOnDisk && tuple.isPersistentTuple()) {
 				
-				if(! ignoreReadOnly && tupleStoreInstances.getState() == TupleStoreManagerState.READ_ONLY) {
-					throw new RejectedException("Storage manager is in read only state: " + tupleStoreName);
-				}
-				
 				synchronized (this) {
+					if(! ignoreReadOnly && tupleStoreInstances.getState() == TupleStoreManagerState.READ_ONLY) {
+						throw new RejectedException("Storage manager is in read only state: " + tupleStoreName);
+					}
+					
 					if(getMemtable().isFull()) {
 						initNewMemtable();
 					}
@@ -809,13 +810,13 @@ public class TupleStoreManager implements BBoxDBService {
 					+ " state: " + serviceState);
 		}
 
-		if(tupleStoreInstances.getState() == TupleStoreManagerState.READ_ONLY) {
-			throw new RejectedException("Storage manager is in read only state: " + tupleStoreName);
-		}
-
 		// Ensure that only one memtable is newly created
 		try {
 			synchronized (this) {
+				if(tupleStoreInstances.getState() == TupleStoreManagerState.READ_ONLY) {
+					throw new RejectedException("Storage manager is in read only state: " + tupleStoreName);
+				}
+
 				if(getMemtable().isFull()) {
 					initNewMemtable();
 				}

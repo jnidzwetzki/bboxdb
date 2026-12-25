@@ -23,6 +23,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.bboxdb.commons.RejectedException;
 import org.bboxdb.distribution.allocator.DummyResourceAllocator;
 import org.bboxdb.distribution.membership.BBoxDBInstance;
 import org.bboxdb.distribution.membership.BBoxDBInstanceManager;
@@ -229,6 +230,39 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 	}
 
 	/**
+	 * A client with an outdated routing writes only to a child, after the data of the child is 
+	 * copied. The write has to be rejected, because the tuple is not part of the merged region.
+	 */
+	@Test(timeout=60000)
+	public void testOutdatedRoutingDuringMerge() throws Exception {
+		createSplitRegion(ZookeeperClientFactory.getLocalInstanceName());
+
+		final AtomicBoolean rejected = new AtomicBoolean(false);
+		final DistributionRegionAdapter adapter = getAdapterSpy();
+
+		Mockito.doAnswer(i -> {
+			try {
+				RedistributionTestHelper.insertTupleIntoRegion(RedistributionTestHelper.buildTuple(TUPLES),
+						TABLE, getChildForTuple(TUPLES), registry);
+			} catch (RejectedException e) {
+				rejected.set(true);
+			}
+
+			return i.callRealMethod();
+		}).when(adapter).setStateForDistributionRegion(parent, DistributionRegionState.ACTIVE);
+
+		new RegionMerger(registry).mergeRegion(children, getSpacePartitioner(adapter), registry);
+
+		spacePartitioner.waitUntilNodeStateIs(parent, DistributionRegionState.ACTIVE);
+		Assert.assertTrue("The write is accepted, but the tuple is lost", rejected.get());
+
+		// The client repeats the write with an updated routing
+		RedistributionTestHelper.insertTuple(RedistributionTestHelper.buildTuple(TUPLES), TABLE, parent, registry);
+		Assert.assertEquals(1, registry.getTupleStoreManager(getLocalTable(parent))
+				.get(Integer.toString(TUPLES)).size());
+	}
+
+	/**
 	 * Get an adapter whose methods can be replaced
 	 */
 	private DistributionRegionAdapter getAdapterSpy() {
@@ -262,6 +296,27 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 			final TupleStoreName childTable = getLocalTable(getChildForTuple(i));
 			Assert.assertTrue(registry.isStorageManagerKnown(childTable));
 			Assert.assertEquals(1, registry.getTupleStoreManager(childTable).get(Integer.toString(i)).size());
+		}
+
+		// The children have to accept regular writes again
+		for(final DistributionRegion child : children) {
+			while(! isWriteAccepted(child)) {
+				Thread.sleep(100);
+			}
+		}
+	}
+
+	/**
+	 * Is a regular write accepted by the given region?
+	 */
+	private boolean isWriteAccepted(final DistributionRegion region) {
+		try {
+			final int id = (region == getChildForTuple(0)) ? 0 : TUPLES - 1;
+			RedistributionTestHelper.insertTupleIntoRegion(RedistributionTestHelper.buildTuple(id),
+					TABLE, region, registry);
+			return true;
+		} catch (RejectedException e) {
+			return false;
 		}
 	}
 
