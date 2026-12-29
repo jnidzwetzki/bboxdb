@@ -89,8 +89,7 @@ public final class TupleStoreAquirer implements AutoCloseable {
 				if(! canBeUsed) {
 					// one or more storages could not be acquired
 					// release storages and retry
-					
-					close();
+					aquiredStorages.forEach(s -> s.release());
 					
 					throw new BBoxDBException("The storage: " + tupleStorage.getInternalName() 
 						+ " can't be aquired");					
