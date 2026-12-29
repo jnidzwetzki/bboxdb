@@ -19,6 +19,7 @@ package org.bboxdb.test;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 
 import org.bboxdb.commons.service.ServiceState;
 import org.bboxdb.distribution.allocator.ResourceAllocationException;
@@ -141,5 +142,38 @@ public class BBoxDBTestHelper {
 		SpacePartitionerCache.getInstance().resetSpacePartitioner(distributionGroup);
 		
 		waitForSpacepartitonerUpdate(distributionGroup, createdVersion);
+	}
+
+	/**
+	 * Zookeeper events are processed one after another. So, all events that are created before this 
+	 * call are processed when the returned latch is released. All events that are created after
+	 * this call have to wait for the given latch.
+	 */
+	public static CountDownLatch processZookeeperEvents(final CountDownLatch continueLatch) 
+			throws ZookeeperException, InterruptedException {
+
+		final ZookeeperClient zookeeperClient = ZookeeperClientFactory.getZookeeperClient();
+		final String path = zookeeperClient.getInstancesPath() + "/testevent";
+		final CountDownLatch processedLatch = new CountDownLatch(1);
+
+		zookeeperClient.createPersistentNode(path, new byte[0]);
+		
+		try {
+			zookeeperClient.getChildren(path, e -> {
+				processedLatch.countDown();
+
+				try {
+					continueLatch.await();
+				} catch (InterruptedException e1) {
+					Thread.currentThread().interrupt();
+				}
+			});
+		} catch (Exception e) {
+			throw new IllegalStateException(e);
+		} finally {
+			zookeeperClient.deleteNodesRecursive(path);
+		}
+
+		return processedLatch;
 	}
 }

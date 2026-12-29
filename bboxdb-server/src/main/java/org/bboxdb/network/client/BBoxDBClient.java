@@ -23,6 +23,8 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -81,12 +83,12 @@ public final class BBoxDBClient implements BBoxDB {
 	/**
 	 * Is the paging for queries enabled?
 	 */
-	private boolean pagingEnabled;
+	private volatile boolean pagingEnabled;
 
 	/**
 	 * The amount of tuples per page
 	 */
-	private short tuplesPerPage;
+	private volatile short tuplesPerPage;
 
 	/**
 	 * The tuple store manager registry (used for gossip)
@@ -161,16 +163,43 @@ public final class BBoxDBClient implements BBoxDB {
 		};
 	}
 
+	/**
+	 * Get a future supplier that determines the routing for each execution. The regions could be 
+	 * changed (e.g., by a split) before the operation is retried.
+	 * 
+	 * @param routing
+	 * @param futureBuilder
+	 * @return
+	 */
+	private Supplier<List<NetworkOperationFuture>> getFutureWithCurrentRouting(
+			final Supplier<RoutingHeader> routing, 
+			final Function<RoutingHeader, Supplier<List<NetworkOperationFuture>>> futureBuilder) {
+
+		final AtomicReference<RoutingHeader> lastRouting = new AtomicReference<>();
+
+		return () -> {
+			final RoutingHeader currentRouting = routing.get();
+
+			// Use the previous routing when the current routing can not be determined
+			if(currentRouting != null) {
+				lastRouting.set(currentRouting);
+			}
+
+			return futureBuilder.apply(lastRouting.get()).get();
+		};
+	}
+
 	/* (non-Javadoc)
 	 * @see org.bboxdb.network.client.BBoxDB#insertTuple(java.lang.String, org.bboxdb.storage.entity.Tuple)
 	 */
 	@Override
 	public EmptyResultFuture put(final String table, final Tuple tuple) throws BBoxDBException {
 
-		final RoutingHeader routingHeader = RoutingHeaderHelper.getRoutingHeaderForLocalSystemWriteNE(
+		final Supplier<RoutingHeader> routing = () -> RoutingHeaderHelper.getRoutingHeaderForLocalSystemWriteNE(
 				table, tuple.getBoundingBox(), false, connection.getServerAddress(), EnumSet.noneOf(DistributionRegionHandlingFlag.class));
 
-		return insertTuple(table, tuple, routingHeader);
+		return new EmptyResultFuture(getFutureWithCurrentRouting(routing, 
+				h -> getInsertTupleFuture(table, tuple, h)));
 	}
 	
 	/* (non-Javadoc)
@@ -180,10 +209,11 @@ public final class BBoxDBClient implements BBoxDB {
 	public EmptyResultFuture put(final String table, final Tuple tuple, 
 			final EnumSet<DistributionRegionHandlingFlag> insertOptions) throws BBoxDBException {
 
-		final RoutingHeader routingHeader = RoutingHeaderHelper.getRoutingHeaderForLocalSystemWriteNE(
+		final Supplier<RoutingHeader> routing = () -> RoutingHeaderHelper.getRoutingHeaderForLocalSystemWriteNE(
 				table, tuple.getBoundingBox(), false, connection.getServerAddress(), insertOptions);
 
-		return insertTuple(table, tuple, routingHeader);
+		return new EmptyResultFuture(getFutureWithCurrentRouting(routing, 
+				h -> getInsertTupleFuture(table, tuple, h)));
 	}
 
 	/* (non-Javadoc)
@@ -264,10 +294,13 @@ public final class BBoxDBClient implements BBoxDB {
 	public EmptyResultFuture delete(final String table, final String key, final long timestamp,
 			final Hyperrectangle boundingBox) {
 
-		final RoutingHeader routingHeader = RoutingHeaderHelper.getRoutingHeaderForLocalSystemWriteNE(
+		final Supplier<RoutingHeader> routing = () -> RoutingHeaderHelper.getRoutingHeaderForLocalSystemWriteNE(
 				table, boundingBox, true, connection.getServerAddress(), EnumSet.noneOf(DistributionRegionHandlingFlag.class));
 
-		return insertTuple(table, new DeletedTuple(key, timestamp), routingHeader);
+		final DeletedTuple tuple = new DeletedTuple(key, timestamp);
+
+		return new EmptyResultFuture(getFutureWithCurrentRouting(routing, 
+				h -> getInsertTupleFuture(table, tuple, h)));
 	}
 
 	/* (non-Javadoc)
@@ -358,10 +391,11 @@ public final class BBoxDBClient implements BBoxDB {
 	@Override
 	public TupleListFuture queryKey(final String table, final String key) {
 
-		final RoutingHeader routingHeader = RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
+		final Supplier<RoutingHeader> routing = () -> RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
 				table, Hyperrectangle.FULL_SPACE, true, connection.getServerAddress());
 
-		final Supplier<List<NetworkOperationFuture>> future = getQueryKeyFuture(table, key, routingHeader);
+		final Supplier<List<NetworkOperationFuture>> future = getFutureWithCurrentRouting(routing, 
+				h -> getQueryKeyFuture(table, key, h));
 
 		final DuplicateResolver<Tuple> duplicateResolver
 			= TupleStoreConfigurationCache.getInstance().getDuplicateResolverForTupleStore(table);
@@ -393,10 +427,13 @@ public final class BBoxDBClient implements BBoxDB {
 	@Override
 	public TupleListFuture queryRectangle(final String table, final Hyperrectangle boundingBox, 
 			final List<UserDefinedFilterDefinition> udfs) {
-		final RoutingHeader routingHeader = RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
+		final Supplier<RoutingHeader> routing = () -> RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
 				table, boundingBox, false, connection.getServerAddress());
 
-		return queryRectangle(table, boundingBox, udfs, routingHeader);
+		final Supplier<List<NetworkOperationFuture>> future = getFutureWithCurrentRouting(routing, 
+				h -> getQueryBoundingBoxFuture(table, boundingBox, h, udfs));
+
+		return new TupleListFuture(future, new DoNothingDuplicateResolver(), table);
 	}
 
 	/**
@@ -489,11 +526,11 @@ public final class BBoxDBClient implements BBoxDB {
 	public TupleListFuture queryRectangleAndTime(final String table,
 			final Hyperrectangle boundingBox, final long timestamp) {
 
-		final RoutingHeader routingHeader = RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
+		final Supplier<RoutingHeader> routing = () -> RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
 				table, boundingBox, false, connection.getServerAddress());
 
-		final Supplier<List<NetworkOperationFuture>> future = getBoundingBoxAndTimeFuture(table, boundingBox,
-				timestamp, routingHeader);
+		final Supplier<List<NetworkOperationFuture>> future = getFutureWithCurrentRouting(routing, 
+				h -> getBoundingBoxAndTimeFuture(table, boundingBox, timestamp, h));
 
 		return new TupleListFuture(future, new DoNothingDuplicateResolver(), table);
 	}
@@ -523,11 +560,11 @@ public final class BBoxDBClient implements BBoxDB {
 	 */
 	@Override
 	public TupleListFuture queryVersionTime(final String table, final long timestamp) {
-		final RoutingHeader routingHeader =  RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
+		final Supplier<RoutingHeader> routing = () -> RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
 				table, Hyperrectangle.FULL_SPACE, true, connection.getServerAddress());
 
 		final Supplier<List<NetworkOperationFuture>> future
-			= getVersionTimeFuture(table, timestamp, routingHeader);
+			= getFutureWithCurrentRouting(routing, h -> getVersionTimeFuture(table, timestamp, h));
 
 		return new TupleListFuture(future, new DoNothingDuplicateResolver(), table);
 	}
@@ -556,11 +593,11 @@ public final class BBoxDBClient implements BBoxDB {
 	 */
 	@Override
 	public TupleListFuture queryInsertedTime(final String table, final long timestamp) {
-		final RoutingHeader routingHeader = RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
+		final Supplier<RoutingHeader> routing = () -> RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
 				table, Hyperrectangle.FULL_SPACE, true, connection.getServerAddress());
 
 		final Supplier<List<NetworkOperationFuture>> future
-			= getInsertedTimeFuture(table, timestamp, routingHeader);
+			= getFutureWithCurrentRouting(routing, h -> getInsertedTimeFuture(table, timestamp, h));
 
 		return new TupleListFuture(future, new DoNothingDuplicateResolver(), table);
 	}
@@ -590,11 +627,11 @@ public final class BBoxDBClient implements BBoxDB {
 	public JoinedTupleListFuture querySpatialJoin(final List<String> tableNames, final Hyperrectangle boundingBox,
 			final List<UserDefinedFilterDefinition> udfs) {
 		
-		final RoutingHeader routingHeader = RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
+		final Supplier<RoutingHeader> routing = () -> RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
 				tableNames.get(0), boundingBox, true, connection.getServerAddress());
 
 		final Supplier<List<NetworkOperationFuture>> future
-			= getJoinFuture(tableNames, boundingBox, routingHeader, udfs);
+			= getFutureWithCurrentRouting(routing, h -> getJoinFuture(tableNames, boundingBox, h, udfs));
 
 		return new JoinedTupleListFuture(future);
 	}
