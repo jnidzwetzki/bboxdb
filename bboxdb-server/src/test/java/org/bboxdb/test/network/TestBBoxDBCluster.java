@@ -19,7 +19,9 @@ package org.bboxdb.test.network;
 
 import org.bboxdb.test.BBoxDBTestEnvironment;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 
@@ -27,8 +29,10 @@ import org.bboxdb.BBoxDBMain;
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.membership.MembershipConnectionService;
 import org.bboxdb.distribution.partitioner.DistributionRegionState;
+import org.bboxdb.distribution.partitioner.DynamicgridSpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
 import org.bboxdb.distribution.partitioner.SpacePartitionerHelper;
+import org.bboxdb.distribution.partitioner.StaticgridSpacePartitioner;
 import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClient;
@@ -38,7 +42,11 @@ import org.bboxdb.network.client.BBoxDB;
 import org.bboxdb.network.client.BBoxDBCluster;
 import org.bboxdb.network.client.future.client.EmptyResultFuture;
 import org.bboxdb.network.client.future.client.JoinedTupleListFuture;
+import org.bboxdb.network.client.future.client.OperationFuture;
+import org.bboxdb.network.client.future.client.TupleListFuture;
 import org.bboxdb.query.ContinuousRangeQueryPlan;
+import org.bboxdb.storage.entity.DistributionGroupConfiguration;
+import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreConfiguration;
 import org.bboxdb.storage.util.EnvironmentHelper;
@@ -217,6 +225,74 @@ public class TestBBoxDBCluster extends BBoxDBTestEnvironment {
 						|| r.getState() != DistributionRegionState.ACTIVE)) {
 			Thread.sleep(10);
 		}
+	}
+
+	/**
+	 * Read and write tuples of a static grid
+	 */
+	@Test(timeout=60000)
+	public void testStaticGrid() throws Exception {
+		testGrid(StaticgridSpacePartitioner.class.getName(), "[[0.0,100.0]:[0.0,100.0]];50;50");
+	}
+
+	/**
+	 * Read and write tuples of a dynamic grid
+	 */
+	@Test(timeout=60000)
+	public void testDynamicGrid() throws Exception {
+		testGrid(DynamicgridSpacePartitioner.class.getName(), "[[0.0,100.0]:[0.0,100.0]];50");
+	}
+
+	/**
+	 * Store tuples in all parts of the grid and read them
+	 */
+	private void testGrid(final String spacePartitioner, final String config) throws Exception {
+		final BBoxDB bboxdbClient = EnvironmentHelper.connectToServer();
+		final String group = "gridgroup";
+		final String table = group + "_table";
+
+		final DistributionGroupConfiguration configuration = DistributionGroupConfigurationBuilder.create(2)
+				.withReplicationFactor((short) 1)
+				.withSpacePartitioner(spacePartitioner, config)
+				.build();
+
+		waitForSuccess(bboxdbClient.deleteDistributionGroup(group));
+		waitForSuccess(bboxdbClient.createDistributionGroup(group, configuration));
+		waitForSuccess(bboxdbClient.createTable(table, new TupleStoreConfiguration()));
+
+		final Hyperrectangle leftBox = new Hyperrectangle(10d, 11d, 10d, 11d);
+
+		waitForSuccess(bboxdbClient.put(table, new Tuple("1", leftBox, "abc".getBytes())));
+		waitForSuccess(bboxdbClient.put(table, new Tuple("2", new Hyperrectangle(60d, 61d, 10d, 11d), "abc".getBytes())));
+		waitForSuccess(bboxdbClient.put(table, new Tuple("3", new Hyperrectangle(10d, 11d, 60d, 61d), "abc".getBytes())));
+		waitForSuccess(bboxdbClient.put(table, new Tuple("4", new Hyperrectangle(60d, 61d, 60d, 61d), "abc".getBytes())));
+
+		final Hyperrectangle grid = new Hyperrectangle(0d, 100d, 0d, 100d);
+		Assert.assertEquals(Set.of("1"), getKeys(bboxdbClient.queryRectangle(table, leftBox, new ArrayList<>())));
+		Assert.assertEquals(Set.of("1", "2", "3", "4"), getKeys(bboxdbClient.queryRectangle(table, grid, new ArrayList<>())));
+		Assert.assertEquals(Set.of("1", "2", "3", "4"), getKeys(bboxdbClient.queryRectangleAndTime(table, grid, 0)));
+		Assert.assertEquals(Set.of("4"), getKeys(bboxdbClient.queryKey(table, "4")));
+
+		waitForSuccess(bboxdbClient.deleteDistributionGroup(group));
+		disconnect(bboxdbClient);
+	}
+
+	/**
+	 * Wait for the operation, it has to be successful
+	 */
+	private static void waitForSuccess(final OperationFuture future) throws InterruptedException {
+		future.waitForCompletion();
+		Assert.assertFalse(future.getAllMessages(), future.isFailed());
+	}
+
+	/**
+	 * Get the keys of the query result
+	 */
+	private static Set<String> getKeys(final TupleListFuture future) throws InterruptedException {
+		waitForSuccess(future);
+		final Set<String> keys = new HashSet<>();
+		future.forEach(t -> keys.add(t.getKey()));
+		return keys;
 	}
 
 	/**

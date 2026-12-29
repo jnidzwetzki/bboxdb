@@ -81,8 +81,21 @@ public class DistributionRegionHelper {
 	 * @return
 	 */
 	public static boolean isRegionComplete(final DistributionRegion region) {
-		return STATES_COMPLETE.contains(region.getState()) 
-				&& (region.isRootElement() || ! STATES_COMPLETE.contains(region.getParent().getState()));
+		return containsAllTuples(region) 
+				&& (region.isRootElement() || ! containsAllTuples(region.getParent()));
+	}
+
+	/**
+	 * Are all tuples of the space stored in this region? The tuples of a region without 
+	 * systems are stored in the children. The root region of a grid could be such a region and 
+	 * have the state active.
+	 * 
+	 * @param region
+	 * @return
+	 */
+	private static boolean containsAllTuples(final DistributionRegion region) {
+		return STATES_COMPLETE.contains(region.getState())
+				&& (! region.getSystems().isEmpty() || region.getDirectChildren().isEmpty());
 	}
 
 	/**
@@ -100,7 +113,7 @@ public class DistributionRegionHelper {
 			final List<DistributionRegion> result = new ArrayList<>();
 			final DistributionRegionState state = region.getState();
 			
-			if(STATES_COMPLETE.contains(state)) {
+			if(containsAllTuples(region)) {
 				if(region.getConveringBox().intersects(boundingBox)) {
 					result.add(region);
 				}

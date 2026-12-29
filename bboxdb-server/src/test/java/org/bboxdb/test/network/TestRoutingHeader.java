@@ -376,6 +376,7 @@ public class TestRoutingHeader {
 		final DistributionRegion child2 = new DistributionRegion("group", region, new Hyperrectangle(3d, 4d), 2);
 		region.addChildren(0, child1);
 		region.addChildren(1, child2);
+		region.setSystems(Arrays.asList(new BBoxDBInstance("host1:50505")));
 
 		final List<DistributionRegion> parent = Arrays.asList(region);
 		final List<DistributionRegion> children = Arrays.asList(child1, child2);
@@ -391,6 +392,10 @@ public class TestRoutingHeader {
 		assertRegionsForRead(region, DistributionRegionState.MERGING_PARENT, DistributionRegionState.ACTIVE, children);
 		assertRegionsForRead(region, DistributionRegionState.MERGING_PARENT, DistributionRegionState.MERGING_CHILDREN, children);
 		assertRegionsForRead(region, DistributionRegionState.ACTIVE, DistributionRegionState.MERGING_CHILDREN, parent);
+
+		// The parent is not stored on any system (e.g., the root region of a grid)
+		region.setSystems(new ArrayList<>());
+		assertRegionsForRead(region, DistributionRegionState.ACTIVE, DistributionRegionState.ACTIVE, children);
 
 		// Only one region is covered
 		region.setState(DistributionRegionState.SPLIT);

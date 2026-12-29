@@ -90,8 +90,9 @@ public class CreateDistributionGroupHandler implements RequestHandler {
 
 			final DistributionRegion region = spacePartitioner.getRootNode();
 			
-			distributionRegionAdapter.setStateForDistributionRegion(region, DistributionRegionState.ACTIVE);
-			spacePartitioner.waitUntilNodeStateIs(region, DistributionRegionState.ACTIVE);
+			// The space partitioner has already set the state (e.g., the root region of a grid is split)
+			final DistributionRegionState state = distributionRegionAdapter.getStateForDistributionRegion(region);
+			spacePartitioner.waitUntilNodeStateIs(region, state);
 			
 			clientConnectionHandler.writeResultPackage(new SuccessResponse(packageSequence));
 		} catch(ResourceAllocationException e) {

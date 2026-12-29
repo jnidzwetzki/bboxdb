@@ -167,6 +167,7 @@ public class TestClientQuery extends BBoxDBTestEnvironment {
 	@Test(timeout=60000)
 	public void testIncompleteRegionsAreNotRead() throws Exception {
 		createChildRegions();
+		rootRegion.setSystems(Arrays.asList(ZookeeperClientFactory.getLocalInstanceName()));
 
 		// The children are filled by the split
 		rootRegion.setState(DistributionRegionState.SPLITTING);
