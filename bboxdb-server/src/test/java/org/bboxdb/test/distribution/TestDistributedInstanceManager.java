@@ -19,9 +19,14 @@ package org.bboxdb.test.distribution;
 
 import org.bboxdb.test.BBoxDBTestEnvironment;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 
 import org.bboxdb.commons.SystemInfo;
@@ -38,6 +43,8 @@ import org.bboxdb.misc.BBoxDBConfigurationManager;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+
+import com.google.common.util.concurrent.Uninterruptibles;
 
 public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 
@@ -470,5 +477,38 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 		// Wait for instances read
 		Thread.sleep(1000);
 		Assert.assertEquals(1, distributedInstanceManager.getInstances().size());
+	}
+
+	/**
+	 * An instance becomes ready while a new listener gets the existing instances. The listener 
+	 * has to get the new state at last. Otherwise, the connection to the instance is closed.
+	 */
+	@Test(timeout=60000)
+	public void testInstanceIsChangedDuringRegistration() throws InterruptedException {
+		final BBoxDBInstanceManager instanceManager = BBoxDBInstanceManager.getInstance();
+		final BBoxDBInstance failedInstance = new BBoxDBInstance("node1:5050", "0.1", BBoxDBInstanceState.FAILED);
+		final BBoxDBInstance readyInstance = new BBoxDBInstance("node1:5050", "0.1", BBoxDBInstanceState.READY);
+		
+		instanceManager.removeAllListener();
+		instanceManager.updateInstanceList(new HashSet<>(Arrays.asList(failedInstance)));
+		
+		final Thread updateThread = new Thread(() -> instanceManager.updateInstanceList(
+				new HashSet<>(Arrays.asList(readyInstance))));
+		final List<BBoxDBInstanceState> states = Collections.synchronizedList(new ArrayList<>());
+		
+		instanceManager.registerListenerAndSendInstances((e, i) -> {
+			if(i == failedInstance) {
+				updateThread.start();
+				Uninterruptibles.sleepUninterruptibly(500, TimeUnit.MILLISECONDS);
+			}
+			
+			states.add(i.getState());
+		});
+		
+		updateThread.join();
+		instanceManager.removeAllListener();
+		instanceManager.updateInstanceList(new HashSet<>());
+		
+		Assert.assertEquals(Arrays.asList(BBoxDBInstanceState.FAILED, BBoxDBInstanceState.READY), states);
 	}
 }

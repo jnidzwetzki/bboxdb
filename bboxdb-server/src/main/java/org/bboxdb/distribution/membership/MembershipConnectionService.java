@@ -166,16 +166,14 @@ public class MembershipConnectionService implements BBoxDBService {
 	 */
 	@Override
 	public void init() {
-		BBoxDBInstanceManager.getInstance().registerListener(distributedEventConsumer);
+		final BBoxDBInstanceManager instanceManager = BBoxDBInstanceManager.getInstance();
 
 		// Create connections to existing instances
-		final List<BBoxDBInstance> instances = BBoxDBInstanceManager.getInstance().getInstances();
+		instanceManager.registerListenerAndSendInstances(distributedEventConsumer);
 
-		if(instances.isEmpty()) {
+		if(instanceManager.getInstances().isEmpty()) {
 			logger.warn("The list of instances is empty");
 		}
-
-		instances.forEach(i -> createOrTerminateConnetion(i));
 	}
 
 	/**

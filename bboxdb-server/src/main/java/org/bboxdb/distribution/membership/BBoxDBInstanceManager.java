@@ -216,6 +216,18 @@ public class BBoxDBInstanceManager {
 	}
 	
 	/**
+	 * Register a callback listener and send an add event for all existing instances. No other 
+	 * events are sent in the meantime, so the listener gets the events in the correct order.
+	 * @param callback
+	 */
+	public void registerListenerAndSendInstances(final BiConsumer<DistributedInstanceEvent, BBoxDBInstance> callback) {
+		synchronized (instances) {
+			listener.add(callback);
+			instances.values().forEach(i -> callback.accept(DistributedInstanceEvent.ADD, i));
+		}
+	}
+	
+	/**
 	 * Remove a callback listener
 	 * @param callback
 	 */
