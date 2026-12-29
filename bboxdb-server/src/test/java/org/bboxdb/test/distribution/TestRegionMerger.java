@@ -29,6 +29,7 @@ import org.bboxdb.distribution.membership.BBoxDBInstance;
 import org.bboxdb.distribution.membership.BBoxDBInstanceManager;
 import org.bboxdb.distribution.membership.MembershipConnectionService;
 import org.bboxdb.distribution.partitioner.DistributionRegionState;
+import org.bboxdb.distribution.partitioner.DynamicgridSpacePartitioner;
 import org.bboxdb.distribution.partitioner.KDtreeSpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
 import org.bboxdb.distribution.partitioner.SpacePartitionerContext;
@@ -40,6 +41,7 @@ import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClient;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.distribution.zookeeper.ZookeeperException;
+import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.bboxdb.storage.entity.TupleStoreConfiguration;
@@ -127,6 +129,69 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 		for(int i = 0; i < TUPLES; i++) {
 			Assert.assertFalse(parentTable.get(Integer.toString(i)).isEmpty());
 		}
+	}
+
+	/**
+	 * Merge two regions of a dynamic grid. The merged region is a new region.
+	 */
+	@Test(timeout=60000)
+	public void testMergeInDynamicGrid() throws Exception {
+		final DynamicgridSpacePartitioner grid = createSplitGrid();
+
+		new RegionMerger(registry).mergeRegion(grid.getMergeCandidates(children.get(1)).get(0), grid, registry);
+
+		// Only the merged region is left
+		while(parent.getDirectChildren().size() != 1) {
+			Thread.sleep(100);
+		}
+
+		final DistributionRegion mergedRegion = parent.getDirectChildren().get(0);
+		Assert.assertFalse(children.contains(mergedRegion));
+		grid.waitUntilNodeStateIs(mergedRegion, DistributionRegionState.ACTIVE);
+
+		final TupleStoreManager mergedTable = registry.getTupleStoreManager(getLocalTable(mergedRegion));
+
+		for(int i = 0; i < TUPLES; i++) {
+			Assert.assertEquals(1, mergedTable.get(Integer.toString(i)).size());
+		}
+	}
+
+	/**
+	 * The merged region of a dynamic grid can not be activated, so it has to be deleted and the 
+	 * source regions have to be used
+	 */
+	@Test(timeout=60000)
+	public void testFailedMergeInDynamicGrid() throws Exception {
+		final DynamicgridSpacePartitioner grid = Mockito.spy(createSplitGrid());
+		Mockito.doThrow(new BBoxDBException("Merge failed")).when(grid).mergeComplete(Mockito.any(), Mockito.any());
+
+		new RegionMerger(registry).mergeRegion(children, grid, registry);
+
+		Mockito.verify(grid).mergeComplete(Mockito.any(), Mockito.any());
+
+		while(! new HashSet<>(parent.getDirectChildren()).equals(new HashSet<>(children))) {
+			Thread.sleep(100);
+		}
+
+		checkChildrenAreUsed();
+	}
+
+	/**
+	 * One region of the dynamic grid is already split or merged by another system. The merge must 
+	 * not be started and the state of the regions must not be changed.
+	 */
+	@Test(timeout=60000)
+	public void testMergeOfUsedRegionInDynamicGrid() throws Exception {
+		final DynamicgridSpacePartitioner grid = createSplitGrid();
+		final DistributionRegionAdapter adapter = ZookeeperClientFactory.getZookeeperClient()
+				.getDistributionRegionAdapter();
+		Assert.assertTrue(adapter.setToFull(children.get(1)));
+
+		new RegionMerger(registry).mergeRegion(children, grid, registry);
+
+		Assert.assertEquals(DistributionRegionState.ACTIVE, adapter.getStateForDistributionRegion(children.get(0)));
+		Assert.assertEquals(DistributionRegionState.ACTIVE_FULL, adapter.getStateForDistributionRegion(children.get(1)));
+		Assert.assertEquals(new HashSet<>(children), new HashSet<>(parent.getDirectChildren()));
 	}
 
 	/**
@@ -296,7 +361,13 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 				.getDistributionRegionAdapter().getStateForDistributionRegion(parent));
 
 		spacePartitioner.waitForSplitChildsReadyZookeeperCallback(parent, 2);
+		checkChildrenAreUsed();
+	}
 
+	/**
+	 * Check that the children contain all data and accept writes
+	 */
+	private void checkChildrenAreUsed() throws Exception {
 		for(int i = 0; i < TUPLES; i++) {
 			final TupleStoreName childTable = getLocalTable(getChildForTuple(i));
 			Assert.assertTrue(registry.isStorageManagerKnown(childTable));
@@ -329,6 +400,25 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 	 * Create a region that is split into two children, all regions are stored on the given instances
 	 */
 	private void createSplitRegion(final BBoxDBInstance... instances) throws Exception {
+		createSplitRegion(() -> createAndSplitGroup((short) instances.length), instances);
+	}
+
+	/**
+	 * Create a dynamic grid with one row that is split into two regions
+	 */
+	private DynamicgridSpacePartitioner createSplitGrid() throws Exception {
+		createSplitRegion(this::createAndSplitGrid, ZookeeperClientFactory.getLocalInstanceName());
+
+		return (DynamicgridSpacePartitioner) SpacePartitionerCache.getInstance()
+				.getSpacePartitionerForGroupName(TEST_GROUP);
+	}
+
+	/**
+	 * Create the regions with the given action and store the tuples in the children
+	 */
+	private void createSplitRegion(final RedistributionTestHelper.RedistributionAction createRegions, 
+			final BBoxDBInstance... instances) throws Exception {
+
 		EnvironmentHelper.resetTestEnvironment();
 
 		// The split places one of the children on other instances than the parent
@@ -342,10 +432,14 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 
 		try(final MockedStatic<BBoxDBInstanceManager> manager = Mockito.mockStatic(BBoxDBInstanceManager.class)) {
 			manager.when(BBoxDBInstanceManager::getInstance).thenReturn(instanceManager);
-			createAndSplitGroup((short) instances.length);
+			createRegions.run();
 		}
 
-		RedistributionTestHelper.moveRegion(parent, instances);
+		// The rows of a grid are not stored on a system
+		if(! parent.getSystems().isEmpty()) {
+			RedistributionTestHelper.moveRegion(parent, instances);
+		}
+
 		RedistributionTestHelper.moveRegion(children.get(0), instances);
 		RedistributionTestHelper.moveRegion(children.get(1), instances);
 
@@ -362,21 +456,11 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 	 * Create the distribution group and split the root region
 	 */
 	private void createAndSplitGroup(final short replicationFactor) throws Exception {
-		final ZookeeperClient zookeeperClient = ZookeeperClientFactory.getZookeeperClient();
-
-		final DistributionGroupConfiguration configuration = DistributionGroupConfigurationBuilder
+		createGroup(DistributionGroupConfigurationBuilder
 				.create(2)
 				.withReplicationFactor(replicationFactor)
 				.withPlacementStrategy(DummyResourceAllocator.class.getName(), "")
-				.build();
-
-		final DistributionGroupAdapter groupAdapter = zookeeperClient.getDistributionGroupAdapter();
-		final long version = groupAdapter.createDistributionGroup(TEST_GROUP, configuration);
-		SpacePartitionerCache.getInstance().resetSpacePartitioner(TEST_GROUP);
-		BBoxDBTestHelper.waitForSpacepartitonerUpdate(TEST_GROUP, version);
-
-		zookeeperClient.getTupleStoreAdapter()
-			.writeTuplestoreConfiguration(TABLE, new TupleStoreConfiguration());
+				.build());
 
 		spacePartitioner = (KDtreeSpacePartitioner) SpacePartitionerCache.getInstance()
 				.getSpacePartitionerForGroupName(TEST_GROUP);
@@ -387,6 +471,45 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 		spacePartitioner.splitComplete(parent, parent.getDirectChildren());
 		spacePartitioner.waitUntilNodeStateIs(parent, DistributionRegionState.SPLIT);
 		children = Arrays.asList(parent.getChildNumber(0), parent.getChildNumber(1));
+	}
+
+	/**
+	 * Create the distribution group with a dynamic grid and split the only cell
+	 */
+	private void createAndSplitGrid() throws Exception {
+		createGroup(DistributionGroupConfigurationBuilder
+				.create(2)
+				.withReplicationFactor((short) 1)
+				.withSpacePartitioner(DynamicgridSpacePartitioner.class.getName(), "[[0.0,100.0]:[0.0,100.0]];100")
+				.withPlacementStrategy(DummyResourceAllocator.class.getName(), "")
+				.build());
+
+		final DynamicgridSpacePartitioner grid = (DynamicgridSpacePartitioner) SpacePartitionerCache.getInstance()
+				.getSpacePartitionerForGroupName(TEST_GROUP);
+
+		parent = grid.getRootNode().getChildNumber(0);
+		final DistributionRegion cell = parent.getChildNumber(0);
+		grid.waitUntilNodeStateIs(cell, DistributionRegionState.ACTIVE);
+		children = grid.splitNode(cell, TUPLES / 2.0 - 0.5);
+		grid.splitComplete(cell, children);
+
+		while(cell.isPartOfTree()) {
+			Thread.sleep(10);
+		}
+	}
+
+	/**
+	 * Create the distribution group and the table
+	 */
+	private void createGroup(final DistributionGroupConfiguration configuration) throws Exception {
+		final ZookeeperClient zookeeperClient = ZookeeperClientFactory.getZookeeperClient();
+		final DistributionGroupAdapter groupAdapter = zookeeperClient.getDistributionGroupAdapter();
+		final long version = groupAdapter.createDistributionGroup(TEST_GROUP, configuration);
+		SpacePartitionerCache.getInstance().resetSpacePartitioner(TEST_GROUP);
+		BBoxDBTestHelper.waitForSpacepartitonerUpdate(TEST_GROUP, version);
+
+		zookeeperClient.getTupleStoreAdapter()
+			.writeTuplestoreConfiguration(TABLE, new TupleStoreConfiguration());
 	}
 
 	/**

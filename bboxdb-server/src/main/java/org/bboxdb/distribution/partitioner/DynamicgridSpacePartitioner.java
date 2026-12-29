@@ -20,11 +20,13 @@ package org.bboxdb.distribution.partitioner;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Predicate;
 
 import org.bboxdb.commons.InputParseException;
 import org.bboxdb.commons.MathUtil;
+import org.bboxdb.commons.math.DoubleInterval;
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.allocator.ResourceAllocationException;
 import org.bboxdb.distribution.membership.BBoxDBInstance;
@@ -91,8 +93,7 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 			
 			final String fullname = distributionGroupName;
 			
-			// Only one system executes the split, therefore we can determine the child ids
-			final int oldNumberOfhildren = parent.getDirectChildren().size();
+			// When another system uses the same child ids, the creation of the regions fails
 			final long childNumber = parent.getHighestChildNumber();
 			
 			final String child1Path = distributionRegionZookeeperAdapter.createNewChild(parentPath, 
@@ -103,9 +104,9 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 					childNumber + 2, rightBoundingBox, fullname);
 			createdRegions.add(child2Path);
 
-			final Predicate<DistributionRegion> predicate = (r) -> r.getDirectChildren().size() == oldNumberOfhildren + 2;
-			DistributionRegionSyncerHelper.waitForPredicate(predicate, parent, distributionRegionSyncer);
-						
+			final DistributionRegion region1 = waitForNewRegion(parent, child1Path);
+			final DistributionRegion region2 = waitForNewRegion(parent, child2Path);
+
 			// The first child is stored on the same systems as the parent
 			SpacePartitionerHelper.copySystemsToRegion(regionToSplit.getSystems(), 
 					child1Path, zookeeperClient);
@@ -114,10 +115,6 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 			
 			SpacePartitionerHelper.allocateSystemsToRegion(child2Path, fullname, 
 					blacklistSystems, zookeeperClient);
-
-			final DistributionRegion root = regionToSplit.getRootRegion();
-			final DistributionRegion region1 = distributionRegionZookeeperAdapter.getNodeForPath(root, child1Path);
-			final DistributionRegion region2 = distributionRegionZookeeperAdapter.getNodeForPath(root, child2Path);
 
 			// The new regions have to accept writes, before the writes are redirected
 			distributionRegionZookeeperAdapter.setStateForDistributionGroup(child1Path, DistributionRegionState.ACTIVE);
@@ -142,13 +139,13 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 	}
 	
 	/**
-	 * Delete the already created regions of a failed split. The caller does not know them.
+	 * Delete the already created regions of a failed split or merge. The caller does not know them.
 	 * @param createdRegions
 	 */
 	private void deleteCreatedRegions(final List<String> createdRegions) {
 		for(final String regionPath : createdRegions) {
 			try {
-				logger.info("Deleting region after failed split: {}", regionPath);
+				logger.info("Deleting region after failed split or merge: {}", regionPath);
 				final String parentPath = regionPath.substring(0, regionPath.lastIndexOf('/'));
 				distributionRegionZookeeperAdapter.deleteChild(parentPath, regionPath);
 			} catch (ZookeeperException e) {
@@ -164,54 +161,159 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 		try {
 			logger.info("Split done deleting: {}", sourceRegion.getIdentifier());
 			
+			// The new regions are already active, from now on they could be split or merged
 			distributionRegionZookeeperAdapter.deleteChild(sourceRegion);
-						
-			// Children are ready
-			for(final DistributionRegion childRegion : destination) {
-				distributionRegionZookeeperAdapter
-					.setStateForDistributionRegion(childRegion, DistributionRegionState.ACTIVE);
-			}
 		} catch (Exception e) {
 			throw new BBoxDBException(e);
 		} 
 	}
 	
+	/**
+	 * The merged region is a new region next to the source regions. The source regions are locked, 
+	 * so they can not be split or merged by another system in the meantime.
+	 */
 	@Override
 	public DistributionRegion getDestinationForMerge(final List<DistributionRegion> source) 
 			throws BBoxDBException {
 		
-		try {			
-			assert(source.size() == 2) : "We can only merge 2 regions";
-			
-			final Hyperrectangle bbox = Hyperrectangle.getCoveringBox(
-					source.get(0).getConveringBox(), 
-					source.get(1).getConveringBox());
-			
+		assert(source.size() == 2) : "We can only merge 2 regions";
+		
+		if(! lockRegionsForMerge(source)) {
+			return null;
+		}
+		
+		final List<String> createdRegions = new ArrayList<>();
+		boolean regionReady = false;
+
+		try {
 			final DistributionRegion parent = source.get(0).getParent();
-			
 			final String parentPath = distributionRegionZookeeperAdapter.getZookeeperPathForDistributionRegion(parent);
 			
-			final long childNumber = parent.getHighestChildNumber();
-			final int oldNumberOfhildren = parent.getDirectChildren().size();
-			
 			final String childPath = distributionRegionZookeeperAdapter.createNewChild(parentPath, 
-					childNumber + 1, bbox, distributionGroupName);
+					parent.getHighestChildNumber() + 1, getMergedBox(source), distributionGroupName);
+			createdRegions.add(childPath);
 			
-			final Predicate<DistributionRegion> predicate = (r) -> parent.getDirectChildren().size() == oldNumberOfhildren + 1;
-			DistributionRegionSyncerHelper.waitForPredicate(predicate, parent, distributionRegionSyncer);
+			// The merge is executed by a system of the first region, the merged data has to be stored there
+			SpacePartitionerHelper.copySystemsToRegion(source.get(0).getSystems(), childPath, zookeeperClient);
 			
-			SpacePartitionerHelper.allocateSystemsToRegion(childPath, distributionGroupName, 
-					new ArrayList<>(), zookeeperClient);
-			
-			distributionRegionZookeeperAdapter.setStateForDistributionGroup(childPath, DistributionRegionState.ACTIVE);
+			// Like in a tree, the merge starts with a destination that is not used for reads and writes
+			distributionRegionZookeeperAdapter.setStateForDistributionGroup(childPath, DistributionRegionState.SPLIT);
 	
-			final DistributionRegion rootRegion = source.get(0).getRootRegion();
-			return distributionRegionZookeeperAdapter.getNodeForPath(rootRegion, childPath);
-		} catch (Exception e) {
+			final DistributionRegion destination = waitForNewRegion(parent, childPath);
+			waitUntilNodeStateIs(destination, DistributionRegionState.SPLIT);
+			regionReady = true;
+			
+			return destination;
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
 			throw new BBoxDBException(e);
+		} catch (ZookeeperException e) {
+			throw new BBoxDBException(e);
+		} finally {
+			if(! regionReady) {
+				unlockRegions(source);
+				deleteCreatedRegions(createdRegions);
+			}
 		}
 	}
 
+	/**
+	 * Lock the regions for the merge. The regions are still used for reads and writes.
+	 * @param regions
+	 * @return false if one of the regions is already split, merged or deleted
+	 * @throws BBoxDBException
+	 */
+	private boolean lockRegionsForMerge(final List<DistributionRegion> regions) throws BBoxDBException {
+		
+		// All systems use the same order. So, one of them gets all locks
+		final List<DistributionRegion> sortedRegions = new ArrayList<>(regions);
+		sortedRegions.sort(Comparator.comparingLong(DistributionRegion::getRegionId));
+		
+		final List<DistributionRegion> lockedRegions = new ArrayList<>();
+		boolean allLocked = false;
+		
+		try {
+			for(final DistributionRegion region : sortedRegions) {
+				if(! region.isPartOfTree() || ! distributionRegionZookeeperAdapter.setToFull(region)) {
+					logger.info("Unable to lock region {} for merge", region.getIdentifier());
+					return false;
+				}
+				
+				lockedRegions.add(region);
+			}
+			
+			allLocked = true;
+			return true;
+		} catch (ZookeeperNotFoundException e) {
+			logger.info("Unable to lock the regions for merge, a region is already deleted");
+			return false;
+		} catch (ZookeeperException e) {
+			throw new BBoxDBException(e);
+		} finally {
+			if(! allLocked) {
+				unlockRegions(lockedRegions);
+			}
+		}
+	}
+
+	/**
+	 * Unlock the regions after a merge that could not be started
+	 * @param regions
+	 */
+	private void unlockRegions(final List<DistributionRegion> regions) {
+		for(final DistributionRegion region : regions) {
+			try {
+				setStateWithRetry(region, DistributionRegionState.ACTIVE);
+			} catch (ZookeeperException e) {
+				logger.error("Unable to unlock region: " + region.getIdentifier(), e);
+			}
+		}
+	}
+	
+	/**
+	 * Get the space of two neighboring regions. The regions differ only in the first dimension. 
+	 * The merged box has to exclude the same borders, otherwise it overlaps with other cells. 
+	 * @param regions
+	 * @return
+	 */
+	private static Hyperrectangle getMergedBox(final List<DistributionRegion> regions) {
+		final Hyperrectangle box = regions.get(0).getConveringBox();
+		final DoubleInterval interval1 = box.getIntervalForDimension(0);
+		final DoubleInterval interval2 = regions.get(1).getConveringBox().getIntervalForDimension(0);
+		
+		final DoubleInterval left = interval1.compareTo(interval2) <= 0 ? interval1 : interval2;
+		final DoubleInterval right = (left == interval1) ? interval2 : interval1;
+		
+		final List<DoubleInterval> intervals = new ArrayList<>();
+		intervals.add(new DoubleInterval(left.getBegin(), right.getEnd(), left.isBeginIncluded(), right.isEndIncluded()));
+		
+		for(int i = 1; i < box.getDimension(); i++) {
+			intervals.add(box.getIntervalForDimension(i));
+		}
+		
+		return new Hyperrectangle(intervals);
+	}
+	
+	/**
+	 * Wait until the new region is read from zookeeper. Other systems could add or remove regions 
+	 * of the same parent at the same time, so the number of regions can not be used.
+	 * @param parent
+	 * @param path
+	 * @return
+	 * @throws InterruptedException
+	 */
+	private DistributionRegion waitForNewRegion(final DistributionRegion parent, final String path) 
+			throws InterruptedException {
+		
+		final DistributionRegion root = parent.getRootRegion();
+		
+		final Predicate<DistributionRegion> predicate 
+			= (r) -> distributionRegionZookeeperAdapter.getNodeForPath(root, path) != null;
+		
+		DistributionRegionSyncerHelper.waitForPredicate(predicate, parent, distributionRegionSyncer);
+		
+		return distributionRegionZookeeperAdapter.getNodeForPath(root, path);
+	}
 
 	@Override
 	public void mergeFailed(final List<DistributionRegion> source, final DistributionRegion destination) 
@@ -238,30 +340,42 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 			return result;
 		}
 		
-		final List<DistributionRegion> children = distributionRegion.getParent().getDirectChildren();
+		final List<DistributionRegion> siblings = distributionRegion.getParent().getDirectChildren();
 		
-		children.sort((e1, e2) -> 
-			e1.getConveringBox().getIntervalForDimension(0)
-			.compareTo(e2.getConveringBox().getIntervalForDimension(0)));
+		if(! isMergeable(distributionRegion, siblings)) {
+			return result;
+		}
 		
-		for(int pos = 0; pos < children.size(); pos++) {
-			final DistributionRegion region = children.get(pos);
-			
-			// Use the left and the right region as merge candidates
-			if(region.equals(distributionRegion)) {
-				if(pos - 1 >= 0) {
-					result.add(Arrays.asList(distributionRegion, children.get(pos - 1)));
-				}
+		siblings.sort(Comparator.comparing(r -> r.getConveringBox().getIntervalForDimension(0)));
+		
+		// Use the left and the right region as merge candidates
+		final int pos = siblings.indexOf(distributionRegion);
+		
+		for(final int neighborPos : new int[] {pos - 1, pos + 1}) {
+			if(pos >= 0 && neighborPos >= 0 && neighborPos < siblings.size()) {
+				final DistributionRegion neighbor = siblings.get(neighborPos);
 				
-				if(pos + 1 < children.size()) {
-					result.add(Arrays.asList(distributionRegion, children.get(pos + 1)));
+				if(isMergeable(neighbor, siblings)) {
+					result.add(Arrays.asList(distributionRegion, neighbor));
 				}
-				
-				break;
 			}
 		}
 		
 		return result;
+	}
+	
+	/**
+	 * Can the region be merged? The new regions of a running split are already active, but they 
+	 * overlap with the split region and they are incomplete until this region is deleted.
+	 * @param region
+	 * @param siblings
+	 * @return
+	 */
+	private static boolean isMergeable(final DistributionRegion region, final List<DistributionRegion> siblings) {
+		return region.getState() == DistributionRegionState.ACTIVE
+				&& siblings.stream()
+					.filter(s -> ! s.equals(region))
+					.noneMatch(s -> s.getConveringBox().intersects(region.getConveringBox()));
 	}
 
 	/**

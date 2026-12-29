@@ -92,7 +92,12 @@ public interface SpacePartitioner {
 			final List<DistributionRegion> destination) throws BBoxDBException;
 	
 	/**
-	 * Get the destination region for the merge
+	 * Get the destination region for the merge. The merge has to be executed on a system of the 
+	 * first source region. When this method fails, the source regions are not changed.
+	 * 
+	 * @param source
+	 * @return the destination or null, if the regions can not be merged at the moment
+	 * @throws BBoxDBException
 	 */
 	public DistributionRegion getDestinationForMerge(final List<DistributionRegion> source) 
 			throws BBoxDBException;

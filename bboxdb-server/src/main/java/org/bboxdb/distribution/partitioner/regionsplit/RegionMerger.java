@@ -80,8 +80,7 @@ public final class RegionMerger {
 			destination = spacePartitioner.getDestinationForMerge(source);
 			
 			if(destination == null) {
-				logger.error("Got null when calling getDestinationForMerge from space partitoner {}",
-						source);
+				logger.info("Regions can not be merged at the moment: {}", source);
 				return;
 			}
 			
@@ -103,7 +102,11 @@ public final class RegionMerger {
 
 		} catch (Throwable e) {
 			logger.warn("Got uncought exception during merge: " + source.get(0).getIdentifier(), e);
-			handleMergeFailed(source, destination, spacePartitioner);
+			
+			// Without a destination, the source regions are unchanged and could be used by another merge
+			if(destination != null) {
+				handleMergeFailed(source, destination, spacePartitioner);
+			}
 		}
 	}
 

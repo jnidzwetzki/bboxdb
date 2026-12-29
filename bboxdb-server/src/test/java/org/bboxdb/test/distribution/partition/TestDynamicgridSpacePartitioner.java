@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
+import org.bboxdb.commons.math.DoubleInterval;
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.allocator.DummyResourceAllocator;
 import org.bboxdb.distribution.allocator.ResourceAllocationException;
@@ -35,9 +36,11 @@ import org.bboxdb.distribution.region.DistributionRegionEvent;
 import org.bboxdb.distribution.region.DistributionRegionHelper;
 import org.bboxdb.distribution.region.DistributionRegionIdMapper;
 import org.bboxdb.distribution.zookeeper.DistributionGroupAdapter;
+import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClient;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.distribution.zookeeper.ZookeeperException;
+import org.bboxdb.distribution.zookeeper.ZookeeperNodeNames;
 import org.bboxdb.distribution.zookeeper.ZookeeperNotFoundException;
 import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
@@ -115,7 +118,14 @@ public class TestDynamicgridSpacePartitioner extends BBoxDBTestEnvironment {
 	 */
 	@Test(timeout=60000)
 	public void testGridCoversSpace() throws ZookeeperException, ZookeeperNotFoundException, BBoxDBException {
-		final List<Hyperrectangle> cells = getSpacePartitioner().getRootNode()
+		checkGridCoversSpace(getSpacePartitioner().getRootNode());
+	}
+
+	/**
+	 * Check that each point is stored in exactly one region
+	 */
+	private void checkGridCoversSpace(final DistributionRegion rootNode) {
+		final List<Hyperrectangle> cells = rootNode
 				.getThisAndChildRegions()
 				.stream()
 				.filter(r -> DistributionRegionHelper.PREDICATE_REGIONS_FOR_WRITE.test(r.getState()))
@@ -144,10 +154,10 @@ public class TestDynamicgridSpacePartitioner extends BBoxDBTestEnvironment {
 		final DynamicgridSpacePartitioner spacePartitioner = getSpacePartitioner();
 		final DistributionRegion rootElement = spacePartitioner.getRootNode();
 
-		// Unsplitted parent region
+		// The rows of the grid can not be merged
 		final DistributionRegion regionToMerge1 = rootElement.getChildNumber(0);
 		final List<List<DistributionRegion>> candidates1 = spacePartitioner.getMergeCandidates(regionToMerge1);
-		Assert.assertEquals(1, candidates1.size());
+		Assert.assertEquals(0, candidates1.size());
 
 		// Unmergeable child region
 		final DistributionRegion regionToMerge2 = rootElement.getChildNumber(0).getChildNumber(0);
@@ -177,6 +187,162 @@ public class TestDynamicgridSpacePartitioner extends BBoxDBTestEnvironment {
 
 		ZookeeperClientFactory.getZookeeperClient().getDistributionRegionAdapter().deleteChild(region);
 		Assert.assertFalse(partOfTree.get());
+	}
+
+	/**
+	 * The new regions of a split can be merged with their neighbors, but not before the split is done
+	 */
+	@Test(timeout=60_000)
+	public void testMergeCandidatesOfSplitRegion() throws Exception {
+		final DynamicgridSpacePartitioner spacePartitioner = getSpacePartitioner();
+		final DistributionRegion regionToSplit = getActiveRegion(spacePartitioner);
+		final List<DistributionRegion> regions = spacePartitioner.splitNode(regionToSplit, 2);
+		
+		for(final DistributionRegion region : regions) {
+			Assert.assertEquals(Arrays.asList(), spacePartitioner.getMergeCandidates(region));
+		}
+		
+		spacePartitioner.splitComplete(regionToSplit, regions);
+		waitUntilRemoved(regionToSplit);
+		
+		final DistributionRegion left = regions.get(0);
+		final DistributionRegion right = regions.get(1);
+		Assert.assertEquals(Arrays.asList(Arrays.asList(left, right)), spacePartitioner.getMergeCandidates(left));
+		Assert.assertEquals(Arrays.asList(Arrays.asList(right, left)), spacePartitioner.getMergeCandidates(right));
+	}
+
+	/**
+	 * The merged region has to be stored on the systems of the first region and it must not 
+	 * overlap with the other cells of the grid
+	 */
+	@Test(timeout=60_000)
+	public void testMergedRegion() throws Exception {
+		final DynamicgridSpacePartitioner spacePartitioner = getSpacePartitioner();
+		final List<DistributionRegion> regions = splitRegion(spacePartitioner);
+		final Hyperrectangle oldBox = new Hyperrectangle(Arrays.asList(
+				new DoubleInterval(0, 5, true, true), new DoubleInterval(0, 0.5, true, false)));
+		
+		final DistributionRegion right = regions.get(1);
+		final DistributionRegion destination = spacePartitioner.getDestinationForMerge(
+				Arrays.asList(right, regions.get(0)));
+		
+		Assert.assertEquals(oldBox, destination.getConveringBox());
+		Assert.assertEquals(new HashSet<>(right.getSystems()), new HashSet<>(destination.getSystems()));
+		
+		// The empty region is not used until the merge is started
+		checkGridCoversSpace(spacePartitioner.getRootNode());
+		
+		Assert.assertTrue(ZookeeperClientFactory.getZookeeperClient()
+				.getDistributionRegionAdapter().setToSplitMerging(destination));
+		
+		spacePartitioner.prepareMerge(regions, destination);
+		spacePartitioner.mergeComplete(regions, destination);
+		
+		for(final DistributionRegion region : regions) {
+			waitUntilRemoved(region);
+		}
+		
+		spacePartitioner.waitUntilNodeStateIs(destination, DistributionRegionState.ACTIVE);
+		checkGridCoversSpace(spacePartitioner.getRootNode());
+	}
+	
+	/**
+	 * One of the regions is already used by another system. So the merge can not be started, nothing 
+	 * must be changed.
+	 */
+	@Test(timeout=60_000)
+	public void testMergeOfUsedRegion() throws Exception {
+		final DynamicgridSpacePartitioner spacePartitioner = getSpacePartitioner();
+		final List<DistributionRegion> regions = splitRegion(spacePartitioner);
+		final DistributionRegionAdapter adapter = ZookeeperClientFactory.getZookeeperClient().getDistributionRegionAdapter();
+		
+		for(final DistributionRegion usedRegion : regions) {
+			Assert.assertTrue(adapter.setToFull(usedRegion));
+			final Set<String> oldNodes = getChildNodes(usedRegion.getParent());
+			
+			Assert.assertNull(spacePartitioner.getDestinationForMerge(regions));
+			
+			Assert.assertEquals(oldNodes, getChildNodes(usedRegion.getParent()));
+			
+			for(final DistributionRegion region : regions) {
+				final DistributionRegionState expectedState = (region == usedRegion) 
+						? DistributionRegionState.ACTIVE_FULL : DistributionRegionState.ACTIVE;
+				Assert.assertEquals(expectedState, adapter.getStateForDistributionRegion(region));
+			}
+			
+			adapter.setStateForDistributionRegion(usedRegion, DistributionRegionState.ACTIVE);
+		}
+	}
+	
+	/**
+	 * The merged region can not be created, because another system uses the same child number. The 
+	 * node of the other system must not be deleted.
+	 */
+	@Test(timeout=60_000)
+	public void testFailedCreationOfMergedRegion() throws Exception {
+		final DynamicgridSpacePartitioner spacePartitioner = getSpacePartitioner();
+		final List<DistributionRegion> regions = splitRegion(spacePartitioner);
+		final DistributionRegion parent = regions.get(0).getParent();
+		final ZookeeperClient zookeeperClient = ZookeeperClientFactory.getZookeeperClient();
+		final DistributionRegionAdapter adapter = zookeeperClient.getDistributionRegionAdapter();
+		
+		zookeeperClient.createPersistentNode(adapter.getZookeeperPathForDistributionRegion(parent) + "/" 
+				+ ZookeeperNodeNames.NAME_CHILDREN + (parent.getHighestChildNumber() + 1), new byte[0]);
+		
+		final Set<String> oldNodes = getChildNodes(parent);
+		
+		try {
+			spacePartitioner.getDestinationForMerge(regions);
+			Assert.fail("The merge has to fail");
+		} catch (BBoxDBException e) {
+			// Expected, the node already exists
+		}
+		
+		Assert.assertEquals(oldNodes, getChildNodes(parent));
+		
+		for(final DistributionRegion region : regions) {
+			Assert.assertEquals(DistributionRegionState.ACTIVE, adapter.getStateForDistributionRegion(region));
+		}
+	}
+	
+	/**
+	 * Get a region that can be split
+	 */
+	private DistributionRegion getActiveRegion(final DynamicgridSpacePartitioner spacePartitioner) throws Exception {
+		final DistributionRegion region = spacePartitioner.getRootNode().getChildNumber(0).getChildNumber(0);
+		spacePartitioner.waitUntilNodeStateIs(region, DistributionRegionState.ACTIVE);
+		return region;
+	}
+	
+	/**
+	 * Split a region into two regions
+	 */
+	private List<DistributionRegion> splitRegion(final DynamicgridSpacePartitioner spacePartitioner) throws Exception {
+		final DistributionRegion regionToSplit = getActiveRegion(spacePartitioner);
+		final List<DistributionRegion> regions = spacePartitioner.splitNode(regionToSplit, 2);
+		spacePartitioner.splitComplete(regionToSplit, regions);
+		waitUntilRemoved(regionToSplit);
+		return regions;
+	}
+	
+	/**
+	 * Wait until the region is removed from the local tree
+	 */
+	private static void waitUntilRemoved(final DistributionRegion region) throws InterruptedException {
+		while(region.isPartOfTree()) {
+			Thread.sleep(10);
+		}
+	}
+	
+	/**
+	 * Get the nodes of the children from zookeeper
+	 */
+	private static Set<String> getChildNodes(final DistributionRegion region) throws Exception {
+		final ZookeeperClient zookeeperClient = ZookeeperClientFactory.getZookeeperClient();
+		final String path = zookeeperClient.getDistributionRegionAdapter().getZookeeperPathForDistributionRegion(region);
+		return zookeeperClient.getChildren(path).stream()
+				.filter(n -> n.startsWith(ZookeeperNodeNames.NAME_CHILDREN))
+				.collect(Collectors.toSet());
 	}
 
 	/**
