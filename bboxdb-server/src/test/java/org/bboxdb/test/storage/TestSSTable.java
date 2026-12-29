@@ -18,12 +18,14 @@
 package org.bboxdb.test.storage;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.bboxdb.commons.io.FileUtil;
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.misc.BBoxDBConfigurationManager;
+import org.bboxdb.storage.StorageManagerException;
 import org.bboxdb.storage.entity.DeletedTuple;
 import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreName;
@@ -156,6 +158,39 @@ public class TestSSTable {
 		}
 		
 		Assert.assertEquals(tupleList.size(), tupleCounter);
+	}
+
+	/**
+	 * A failed read must not block the shutdown of the reader
+	 * @throws Exception
+	 */
+	@Test(timeout=60000)
+	public void testShutdownAfterFailedRead() throws Exception {
+		final String relationDirectory = SSTableHelper.getSSTableDir(STORAGE_DIRECTORY, TEST_RELATION);
+		final File relationDirectoryFile = new File(relationDirectory);
+		FileUtil.deleteRecursive(relationDirectoryFile.toPath());
+		relationDirectoryFile.mkdirs();
+		
+		final SSTableWriter ssTableWriter = new SSTableWriter(STORAGE_DIRECTORY, TEST_RELATION, 1, EXPECTED_TUPLES, SSTableCreator.MEMTABLE);
+		ssTableWriter.open();
+		ssTableWriter.addTuples(createTupleList());
+		ssTableWriter.close();
+		
+		final SSTableReader sstableReader = new SSTableReader(STORAGE_DIRECTORY, TEST_RELATION, 1);
+		sstableReader.init();
+		final SSTableKeyIndexReader ssTableIndexReader = new SSTableKeyIndexReader(sstableReader);
+		ssTableIndexReader.init();
+		
+		// This entry does not exist
+		Assert.assertThrows(IllegalArgumentException.class, () -> ssTableIndexReader.getTupleForIndexEntry(10000));
+		
+		ssTableIndexReader.shutdown();
+		sstableReader.shutdown();
+		
+		// The readers are stopped
+		Assert.assertThrows(IOException.class, () -> ssTableIndexReader.getTupleForIndexEntry(0));
+		Assert.assertThrows(StorageManagerException.class, () -> sstableReader.scanForTuple("1"));
+		Assert.assertNull(sstableReader.getTupleAtPosition(0));
 	}
 
 	/**

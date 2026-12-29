@@ -18,6 +18,7 @@
 package org.bboxdb;
 
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import org.bboxdb.commons.service.AcquirableService;
@@ -262,6 +263,27 @@ public class TestServiceState {
 		state.waitUntilUnused();
 
 		state.dispatchToTerminated();
+		Assert.assertFalse(state.acquire());
+		Assert.assertEquals(0, state.getUsageCounter());
+		state.waitUntilUnused();
+	}
+
+	/**
+	 * The service is stopped while it is acquired, no usage must remain
+	 * @throws InterruptedException
+	 */
+	@Test(timeout=60000)
+	public void testStopDuringAcquire() throws InterruptedException {
+		final AtomicInteger stateChecks = new AtomicInteger(0);
+		
+		final AcquirableService state = new AcquirableService() {
+			@Override
+			public boolean isInRunningState() {
+				// Only the first check sees the running service
+				return stateChecks.getAndIncrement() == 0;
+			}
+		};
+		
 		Assert.assertFalse(state.acquire());
 		Assert.assertEquals(0, state.getUsageCounter());
 		state.waitUntilUnused();

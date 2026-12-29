@@ -50,6 +50,12 @@ public class AcquirableService extends ServiceState implements AcquirableResourc
 			usageCounterMonitor.notifyAll();
 		}
 		
+		// The service could be stopped in the meantime without noticing the usage
+		if(! isInRunningState()) {
+			release();
+			return false;
+		}
+		
 		return true;
 	}
 

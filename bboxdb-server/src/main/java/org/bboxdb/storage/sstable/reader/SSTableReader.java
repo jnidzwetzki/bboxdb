@@ -75,11 +75,11 @@ public class SSTableReader extends AbstractFileReader {
 	public synchronized Tuple scanForTuple(final String key) throws StorageManagerException {
 		logger.info("Scanning table " + tablenumber + " for " + key);
 
+		if(! acquire()) {
+			throw new StorageManagerException("Unable to aquire");
+		}
+		
 		try {
-			if(! acquire()) {
-				throw new IOException("Unable to aquire");
-			}
-			
 			resetPosition();
 			
 			while(memory.hasRemaining()) {
@@ -115,14 +115,13 @@ public class SSTableReader extends AbstractFileReader {
 	 */
 	public synchronized Tuple getTupleAtPosition(final int position) throws StorageManagerException {
 		
+		// The memory was unmapped
+		if(! acquire()) {
+			logger.warn("Read request to unmapped memory for relation: " + name);
+			return null;
+		}
+		
 		try {
-			// The memory was unmapped
-			if(! serviceState.isInRunningState()) {
-				logger.warn("Read request to unmapped memory for relation: " + name);
-				return null;
-			}
-			
-			acquire();
 			memory.position(position);
 			
 			final Tuple tuple = TupleHelper.decodeTuple(memory);

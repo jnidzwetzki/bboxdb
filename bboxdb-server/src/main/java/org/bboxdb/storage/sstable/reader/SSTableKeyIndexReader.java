@@ -264,19 +264,15 @@ public class SSTableKeyIndexReader extends AbstractFileReader implements Iterabl
 			throw new IOException("Unable to aquire");
 		}
 
-		// Memory was unmapped
-		if(! serviceState.isInRunningState()) {
-			throw new IOException("Not in running state");
+		// The reader has to be always released, otherwise a shutdown would wait forever
+		try {
+			final byte[] magicBytes = getMagicBytes();
+
+			memory.position((int) ((entry * SSTableConst.INDEX_ENTRY_BYTES) + magicBytes.length));
+			return memory.getInt();
+		} finally {
+			release();
 		}
-
-		final byte[] magicBytes = getMagicBytes();
-
-		memory.position((int) ((entry * SSTableConst.INDEX_ENTRY_BYTES) + magicBytes.length));
-		final int position = memory.getInt();
-
-		release();
-
-		return position;
 	}
 
 	/**
