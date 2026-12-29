@@ -34,7 +34,6 @@ import java.util.stream.Collectors;
 import org.bboxdb.network.client.BBoxDBClient;
 import org.bboxdb.network.client.connection.BBoxDBConnection;
 import org.bboxdb.network.client.future.network.NetworkOperationFuture;
-import org.bboxdb.network.packets.NetworkRequestPacket;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -443,27 +442,17 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 	 * @param future
 	 */
 	private void cancelOldFuture(final NetworkOperationFuture future) {
-		final NetworkRequestPacket transmittedPackage = future.getTransmittedPackage();
+		// Failed, completed or already canceled queries are not known by the server
+		if(! future.tryToCancel()) {
+			return;
+		}
 
 		logger.debug("Canceling future [seq={}, connection={}, state={}]", future.getRequestId(),
 				future.getConnection().getConnectionName(), future.getConnection().getConnectionState());
 
-		if (transmittedPackage == null) {
-			return;
-		}
-
-		if (!transmittedPackage.needsToBeCanceled()) {
-			return;
-		}
-
-		// Only successful futures needs to be canceled
-		if (future.isFailed()) {
-			return;
-		}
-
 		final BBoxDBConnection connection = future.getConnection();
 		final BBoxDBClient bboxDBClient = connection.getBboxDBClient();
-		bboxDBClient.cancelRequest(transmittedPackage.getSequenceNumber());
+		bboxDBClient.cancelRequest(future.getRequestId());
 	}
 
 	/**

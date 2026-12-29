@@ -153,6 +153,13 @@ public interface NetworkOperationFuture {
 	public Set<Long> getAffectedRegionIDs();
 	
 	/**
+	 * Has the request to be canceled on the server? This is the case for queries that are 
+	 * not completely processed. The method returns true only once per execution. 
+	 * @return
+	 */
+	public boolean tryToCancel();
+
+	/**
 	 * Get the futures that are executed on the network. This is the future 
 	 * itself, or the wrapped futures if this future combines multiple ones
 	 * @return

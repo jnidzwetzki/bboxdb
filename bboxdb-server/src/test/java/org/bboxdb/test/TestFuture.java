@@ -33,6 +33,7 @@ import org.bboxdb.network.client.future.network.NetworkOperationFutureImpl;
 import org.bboxdb.network.packets.NetworkRequestPacket;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 public class TestFuture {
 
@@ -307,6 +308,57 @@ public class TestFuture {
 				getFailingNetworkFuture(), getReadyNetworkFuture());
 		assertOnlyOneFailureCallback(FutureRetryPolicy.RETRY_POLICY_NONE, 
 				getReadyNetworkFuture(), getFailingNetworkFuture());
+	}
+	
+	/**
+	 * Only queries that are known by the server have to be canceled
+	 */
+	@Test(timeout=60000)
+	public void testCancel() {
+		// The query is still processed, it is only canceled once
+		final NetworkOperationFutureImpl runningFuture = getQueryFuture();
+		Assert.assertFalse(runningFuture.tryToCancel());
+		runningFuture.execute();
+		Assert.assertTrue(runningFuture.tryToCancel());
+		Assert.assertFalse(runningFuture.tryToCancel());
+		
+		// The server waits until the next page is requested
+		final NetworkOperationFutureImpl pagedFuture = getQueryFuture();
+		pagedFuture.execute();
+		pagedFuture.setCompleteResult(false);
+		pagedFuture.fireCompleteEvent();
+		Assert.assertTrue(pagedFuture.tryToCancel());
+		
+		// All tuples are sent
+		final NetworkOperationFutureImpl completeFuture = getQueryFuture();
+		completeFuture.execute();
+		completeFuture.setCompleteResult(true);
+		completeFuture.fireCompleteEvent();
+		Assert.assertFalse(completeFuture.tryToCancel());
+		
+		// The query is failed and will be executed again
+		final NetworkOperationFutureImpl failedFuture = getQueryFuture();
+		failedFuture.setErrorCallback(f -> true);
+		failedFuture.execute();
+		failedFuture.setFailedState();
+		failedFuture.fireCompleteEvent();
+		Assert.assertFalse(failedFuture.tryToCancel());
+		failedFuture.execute();
+		Assert.assertTrue(failedFuture.tryToCancel());
+		
+		// Other operations are not canceled
+		final NetworkOperationFutureImpl otherFuture = getReadyNetworkFuture();
+		otherFuture.execute();
+		Assert.assertFalse(otherFuture.tryToCancel());
+	}
+	
+	/**
+	 * Get the future of a query
+	 */
+	private static NetworkOperationFutureImpl getQueryFuture() {
+		final NetworkRequestPacket packet = Mockito.mock(NetworkRequestPacket.class);
+		Mockito.when(packet.needsToBeCanceled()).thenReturn(true);
+		return new NetworkOperationFutureImpl(BBoxDBTestHelper.MOCKED_CONNECTION, () -> packet);
 	}
 	
 	/**

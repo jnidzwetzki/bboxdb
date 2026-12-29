@@ -20,6 +20,7 @@ package org.bboxdb.network.client.future.network;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -66,6 +67,11 @@ public class NetworkOperationFutureImpl implements NetworkOperationFuture {
 	 * The complete / partial result flag
 	 */
 	private volatile boolean complete = true;
+
+	/**
+	 * Is the request known by the server?
+	 */
+	private final AtomicBoolean activeOnServer = new AtomicBoolean(false);
 
 	/**
 	 * Additional message
@@ -170,6 +176,7 @@ public class NetworkOperationFutureImpl implements NetworkOperationFuture {
 		this.lastTransmittedPackage = nextPackage;
 		this.failed = false;
 		this.executions.incrementAndGet();
+		this.activeOnServer.set(true);
 
 		// Can be null in some unit tests
 		if(lastTransmittedPackage != null) {
@@ -233,6 +240,11 @@ public class NetworkOperationFutureImpl implements NetworkOperationFuture {
 		// Is already be done
 		if(done) {
 			return;
+		}
+
+		// The server removes failed and completely processed queries
+		if(failed || complete) {
+			activeOnServer.set(false);
 		}
 
 		// Run error handler
@@ -379,6 +391,13 @@ public class NetworkOperationFutureImpl implements NetworkOperationFuture {
 	 */
 	public void setTotalRetries(int totalRetries) {
 		this.totalRetries.set(totalRetries);
+	}
+
+	@Override
+	public boolean tryToCancel() {
+		return lastTransmittedPackage != null 
+				&& lastTransmittedPackage.needsToBeCanceled() 
+				&& activeOnServer.getAndSet(false);
 	}
 
 	@Override

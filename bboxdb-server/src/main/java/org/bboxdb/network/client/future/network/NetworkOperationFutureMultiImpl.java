@@ -103,7 +103,7 @@ public class NetworkOperationFutureMultiImpl implements NetworkOperationFuture {
 		for(final NetworkOperationFuture futureToCancel : futuresToCancel) {
 			final BBoxDBConnection connection = futureToCancel.getConnection();
 			
-			if(connection == null) {
+			if(connection == null || ! futureToCancel.tryToCancel()) {
 				continue;
 			}
 			
@@ -303,6 +303,11 @@ public class NetworkOperationFutureMultiImpl implements NetworkOperationFuture {
 	 */
 	public int getTotalRetries() {
 		return futures.get(0).getTotalRetries();
+	}
+
+	@Override
+	public boolean tryToCancel() {
+		throw new IllegalArgumentException("Unable to cancel multi future, cancel the executed futures");
 	}
 
 	@Override

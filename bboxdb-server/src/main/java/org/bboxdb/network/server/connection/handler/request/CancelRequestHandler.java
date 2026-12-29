@@ -59,7 +59,8 @@ public class CancelRequestHandler implements RequestHandler {
 			if(clientQuery != null) {
 				clientQuery.close();
 			} else {
-				logger.error("Unable to cancel client query {}, it does not exists", queryToCancel);
+				// The query could be finished in the meantime
+				logger.debug("Unable to cancel client query {}, it does not exists", queryToCancel);
 			}
 			
 			removeLocks(packageSequence, clientConnectionHandler, queryToCancel);
