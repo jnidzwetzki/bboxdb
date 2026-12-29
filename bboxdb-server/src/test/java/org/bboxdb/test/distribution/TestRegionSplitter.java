@@ -21,6 +21,7 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.bboxdb.distribution.allocator.DummyResourceAllocator;
 import org.bboxdb.distribution.membership.BBoxDBInstance;
@@ -63,14 +64,20 @@ import org.mockito.Mockito;
 public class TestRegionSplitter extends BBoxDBTestEnvironment {
 
 	/**
-	 * The name of the test group
+	 * The number of the current test
 	 */
-	private static final String TEST_GROUP = "regionsplitter";
+	private static final AtomicInteger TEST_NUMBER = new AtomicInteger();
+
+	/**
+	 * The name of the test group. Each test uses its own group. Otherwise, a delayed deletion 
+	 * event for the group of the last test could delete the data of the current test.
+	 */
+	private final String testGroup = "regionsplitter" + TEST_NUMBER.incrementAndGet();
 
 	/**
 	 * The name of the test table
 	 */
-	private static final TupleStoreName TABLE = new TupleStoreName(TEST_GROUP + "_table");
+	private final TupleStoreName table = new TupleStoreName(testGroup + "_table");
 
 	/**
 	 * The destination of the network writes
@@ -105,20 +112,20 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 				.withPlacementStrategy(DummyResourceAllocator.class.getName(), "")
 				.build();
 
-		BBoxDBTestHelper.recreateDistributionGroup(null, TEST_GROUP, configuration, 2);
+		BBoxDBTestHelper.recreateDistributionGroup(null, testGroup, configuration, 2);
 
 		ZookeeperClientFactory.getZookeeperClient().getTupleStoreAdapter()
-			.writeTuplestoreConfiguration(TABLE, new TupleStoreConfiguration());
+			.writeTuplestoreConfiguration(table, new TupleStoreConfiguration());
 
 		final SpacePartitioner spacePartitioner = SpacePartitionerCache.getInstance()
-				.getSpacePartitionerForGroupName(TEST_GROUP);
+				.getSpacePartitionerForGroupName(testGroup);
 		final DistributionRegion region = spacePartitioner.getRootNode();
 
 		final TupleStoreManagerRegistry registry = new TupleStoreManagerRegistry();
 		registry.init();
 
 		try {
-			final TupleStoreName localTable = TABLE.cloneWithDifferntRegionId(region.getRegionId());
+			final TupleStoreName localTable = table.cloneWithDifferntRegionId(region.getRegionId());
 			final TupleStoreManager manager = registry.createTableIfNotExist(
 					localTable, new TupleStoreConfiguration());
 
@@ -168,13 +175,13 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 				.withPlacementStrategy(DummyResourceAllocator.class.getName(), "")
 				.build();
 
-		BBoxDBTestHelper.recreateDistributionGroup(null, TEST_GROUP, configuration, 2);
+		BBoxDBTestHelper.recreateDistributionGroup(null, testGroup, configuration, 2);
 
 		ZookeeperClientFactory.getZookeeperClient().getTupleStoreAdapter()
-			.writeTuplestoreConfiguration(TABLE, new TupleStoreConfiguration());
+			.writeTuplestoreConfiguration(table, new TupleStoreConfiguration());
 
 		final SpacePartitioner spacePartitioner = SpacePartitionerCache.getInstance()
-				.getSpacePartitionerForGroupName(TEST_GROUP);
+				.getSpacePartitionerForGroupName(testGroup);
 		final DistributionRegion region = spacePartitioner.getRootNode();
 
 		final TupleStoreManagerRegistry registry = new TupleStoreManagerRegistry();
@@ -183,7 +190,7 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 		try {
 			// The samples for the split point are read from the table
 			final TupleStoreManager manager = registry.createTableIfNotExist(
-					TABLE.cloneWithDifferntRegionId(region.getRegionId()), new TupleStoreConfiguration());
+					table.cloneWithDifferntRegionId(region.getRegionId()), new TupleStoreConfiguration());
 
 			for(int i = 0; i < TUPLES; i++) {
 				manager.put(RedistributionTestHelper.buildTuple(i));
@@ -228,13 +235,13 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 				.withPlacementStrategy(DummyResourceAllocator.class.getName(), "")
 				.build();
 
-		BBoxDBTestHelper.recreateDistributionGroup(null, TEST_GROUP, configuration, 2);
+		BBoxDBTestHelper.recreateDistributionGroup(null, testGroup, configuration, 2);
 
 		ZookeeperClientFactory.getZookeeperClient().getTupleStoreAdapter()
-			.writeTuplestoreConfiguration(TABLE, new TupleStoreConfiguration());
+			.writeTuplestoreConfiguration(table, new TupleStoreConfiguration());
 
 		final SpacePartitioner spacePartitioner = SpacePartitionerCache.getInstance()
-				.getSpacePartitionerForGroupName(TEST_GROUP);
+				.getSpacePartitionerForGroupName(testGroup);
 		final DistributionRegion region = spacePartitioner.getRootNode();
 
 		// One child is also stored on the local instance, the other one on a fake instance
@@ -245,7 +252,7 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 
 		try {
 			final TupleStoreManager manager = registry.createTableIfNotExist(
-					TABLE.cloneWithDifferntRegionId(region.getRegionId()), new TupleStoreConfiguration());
+					table.cloneWithDifferntRegionId(region.getRegionId()), new TupleStoreConfiguration());
 
 			for(int i = 0; i < TUPLES; i++) {
 				manager.put(RedistributionTestHelper.buildTuple(i));
@@ -265,8 +272,8 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 				}
 
 				// The tuples belong to different children
-				RedistributionTestHelper.insertTuple(RedistributionTestHelper.buildTuple(-1), TABLE, region, registry);
-				RedistributionTestHelper.insertTuple(RedistributionTestHelper.buildTuple(TUPLES), TABLE, region, registry);
+				RedistributionTestHelper.insertTuple(RedistributionTestHelper.buildTuple(-1), table, region, registry);
+				RedistributionTestHelper.insertTuple(RedistributionTestHelper.buildTuple(TUPLES), table, region, registry);
 			});
 
 			try(final MockedStatic<MembershipConnectionService> service
@@ -336,7 +343,7 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 	/**
 	 * Build a network sink that uses the given future for the writes
 	 */
-	private static NetworkTupleSink getNetworkTupleSink(final NetworkOperationFutureImpl future) {
+	private NetworkTupleSink getNetworkTupleSink(final NetworkOperationFutureImpl future) {
 
 		final BBoxDBClient client = Mockito.mock(BBoxDBClient.class);
 		Mockito.when(client.insertTuple(Mockito.anyString(), Mockito.any(Tuple.class), Mockito.eq(DESTINATION_ONLY)))
@@ -346,6 +353,6 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 		final BBoxDBConnection connection = Mockito.mock(BBoxDBConnection.class);
 		Mockito.when(connection.getBboxDBClient()).thenReturn(client);
 
-		return new NetworkTupleSink(TABLE, connection, INSTANCE, REGION_ID);
+		return new NetworkTupleSink(table, connection, INSTANCE, REGION_ID);
 	}
 }
