@@ -280,7 +280,7 @@ public class BBoxDBCluster implements BBoxDB {
 		final DeletedTuple tuple = new DeletedTuple(key, timestamp);
 
 		final AbtractClusterFutureBuilder builder = new AbtractClusterFutureBuilder(
-				ClusterOperationType.WRITE_TO_NODES, table, Hyperrectangle.FULL_SPACE, EnumSet.noneOf(DistributionRegionHandlingFlag.class)) {
+				ClusterOperationType.WRITE_TO_NODES, table, boundingBox, EnumSet.noneOf(DistributionRegionHandlingFlag.class)) {
 
 			@Override
 			protected Supplier<List<NetworkOperationFuture>> buildFuture(final BBoxDBConnection connection,

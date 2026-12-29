@@ -104,10 +104,12 @@ public interface BBoxDB extends Closeable {
 			throws BBoxDBException;
 
 	/**
-	 * Delete the given key from a table
+	 * Delete the given key from a table. Only the regions that intersect the bounding box are 
+	 * accessed, so the box has to cover all stored versions of the tuple.
 	 * @param table
 	 * @param key
 	 * @param timestamp
+	 * @param boundingBox
 	 * @return
 	 */
 	public EmptyResultFuture delete(final String table, final String key, final long timestamp,

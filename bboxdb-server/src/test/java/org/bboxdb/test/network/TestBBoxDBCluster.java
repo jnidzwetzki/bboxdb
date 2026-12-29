@@ -19,12 +19,20 @@ package org.bboxdb.test.network;
 
 import org.bboxdb.test.BBoxDBTestEnvironment;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 
 import org.bboxdb.BBoxDBMain;
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.membership.MembershipConnectionService;
+import org.bboxdb.distribution.partitioner.DistributionRegionState;
+import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
+import org.bboxdb.distribution.partitioner.SpacePartitionerHelper;
+import org.bboxdb.distribution.region.DistributionRegion;
+import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
+import org.bboxdb.distribution.zookeeper.ZookeeperClient;
+import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.client.BBoxDB;
 import org.bboxdb.network.client.BBoxDBCluster;
@@ -146,6 +154,69 @@ public class TestBBoxDBCluster extends BBoxDBTestEnvironment {
 		System.out.println("=== End cluster testInsertAndDelete");
 
 		disconnect(bboxdbClient);
+	}
+
+	/**
+	 * Only the regions of the bounding box are accessed by the delete operation
+	 */
+	@Test(timeout=60000)
+	public void testDeleteWithBoundingBox() throws Exception {
+		System.out.println("=== Running cluster testDeleteWithBoundingBox");
+
+		final BBoxDB bboxdbClient = EnvironmentHelper.connectToServer();
+		final String table = DISTRIBUTION_GROUP + "_deletewithbox";
+
+		final EmptyResultFuture createTable = bboxdbClient.createTable(table, new TupleStoreConfiguration());
+		createTable.waitForCompletion();
+		Assert.assertFalse(createTable.isFailed());
+
+		splitRootRegion();
+
+		final Hyperrectangle box = new Hyperrectangle(1d, 2d, 1d, 2d);
+		final EmptyResultFuture deleteWithBox = bboxdbClient.delete(table, "1", 1, box);
+		deleteWithBox.waitForCompletion();
+		Assert.assertFalse(deleteWithBox.isFailed());
+		Assert.assertEquals(1, deleteWithBox.getAffectedRegionIDs().size());
+
+		// Without a box, the tuple could be stored in all regions
+		final EmptyResultFuture deleteWithoutBox = bboxdbClient.delete(table, "1", 1);
+		deleteWithoutBox.waitForCompletion();
+		Assert.assertFalse(deleteWithoutBox.isFailed());
+		Assert.assertEquals(2, deleteWithoutBox.getAffectedRegionIDs().size());
+
+		System.out.println("=== End cluster testDeleteWithBoundingBox");
+		disconnect(bboxdbClient);
+	}
+
+	/**
+	 * Split the root region, both new regions are stored on the only server
+	 */
+	private void splitRootRegion() throws Exception {
+		final ZookeeperClient zookeeperClient = ZookeeperClientFactory.getZookeeperClient();
+		final DistributionRegionAdapter adapter = zookeeperClient.getDistributionRegionAdapter();
+		final DistributionRegion region = SpacePartitionerCache.getInstance()
+				.getSpacePartitionerForGroupName(DISTRIBUTION_GROUP).getRootNode();
+		final String path = adapter.getZookeeperPathForDistributionRegion(region);
+
+		final List<Hyperrectangle> boxes = List.of(
+				region.getConveringBox().splitAndGetLeft(50, 0, true),
+				region.getConveringBox().splitAndGetRight(50, 0, false));
+
+		for(int i = 0; i < boxes.size(); i++) {
+			final String childPath = adapter.createNewChild(path, i, boxes.get(i), DISTRIBUTION_GROUP);
+			SpacePartitionerHelper.allocateSystemsToRegion(childPath, DISTRIBUTION_GROUP, 
+					new ArrayList<>(), zookeeperClient);
+			adapter.setStateForDistributionGroup(childPath, DistributionRegionState.ACTIVE);
+		}
+
+		adapter.setStateForDistributionGroup(path, DistributionRegionState.SPLIT);
+
+		while(region.getState() != DistributionRegionState.SPLIT 
+				|| region.getDirectChildren().size() != boxes.size()
+				|| region.getDirectChildren().stream().anyMatch(r -> r.getSystems().isEmpty() 
+						|| r.getState() != DistributionRegionState.ACTIVE)) {
+			Thread.sleep(10);
+		}
 	}
 
 	/**
