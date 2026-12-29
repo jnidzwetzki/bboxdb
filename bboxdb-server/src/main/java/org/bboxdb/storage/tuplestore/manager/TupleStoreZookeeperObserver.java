@@ -21,14 +21,15 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.zookeeper.WatchedEvent;
+import org.apache.zookeeper.Watcher;
 import org.bboxdb.distribution.TupleStoreConfigurationCache;
 import org.bboxdb.distribution.partitioner.DistributionRegionState;
 import org.bboxdb.distribution.partitioner.SpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
 import org.bboxdb.distribution.region.DistributionRegion;
-import org.bboxdb.distribution.region.DistributionRegionCallback;
 import org.bboxdb.distribution.region.DistributionRegionEvent;
 import org.bboxdb.distribution.region.DistributionRegionIdMapper;
 import org.bboxdb.distribution.zookeeper.DistributionGroupAdapter;
@@ -56,6 +57,17 @@ public class TupleStoreZookeeperObserver {
 	private final Set<DistributionRegionEntity> knownRegions;
 
 	/**
+	 * The distribution groups with a registered callback
+	 */
+	private final Set<String> observedGroups;
+
+	/**
+	 * The watcher for the tables. The same object is always used, so that Zookeeper 
+	 * registers it only once per path.
+	 */
+	private final Watcher tableWatcher = (w) -> handleTableDelete(w);
+
+	/**
 	 * The zookeeper client
 	 */
 	private final ZookeeperClient zookeeperClient;
@@ -77,7 +89,8 @@ public class TupleStoreZookeeperObserver {
 	
 	public TupleStoreZookeeperObserver(final TupleStoreManagerRegistry registry) {
 		this.registry = registry;
-		this.knownRegions = new HashSet<>();
+		this.knownRegions = ConcurrentHashMap.newKeySet();
+		this.observedGroups = new HashSet<>();
 		this.zookeeperClient = ZookeeperClientFactory.getZookeeperClient();
 		this.groupAdapter = zookeeperClient.getDistributionGroupAdapter();
 		this.storeAdapter = zookeeperClient.getTupleStoreAdapter();
@@ -97,7 +110,7 @@ public class TupleStoreZookeeperObserver {
 			
 			for(final String group : groups) {
 				try {
-					storeAdapter.getAllTables(group, w -> handleTableDelete(w));
+					storeAdapter.getAllTables(group, tableWatcher);
 				} catch (Exception e) {
 					logger.error("Got exception while reading table configurations", e);
 				}
@@ -133,8 +146,7 @@ public class TupleStoreZookeeperObserver {
 			final String distributionGroup = splitPath[0];
 			
 			// Reregister watcher
-			final List<String> allZookeeperTables = storeAdapter.getAllTables(distributionGroup, 
-					w -> handleTableDelete(w));
+			final List<String> allZookeeperTables = storeAdapter.getAllTables(distributionGroup, tableWatcher);
 			
 			TupleStoreConfigurationCache.getInstance().clear();
 
@@ -181,8 +193,8 @@ public class TupleStoreZookeeperObserver {
 	}
 
 	/**
-	 * Register a new table, a callback is registered on the space partitioner
-	 * to delete the table when it is split or merged
+	 * Register a new table. One callback per distribution group is registered on 
+	 * the space partitioner to delete the tables when their region is split or merged
 	 * 
 	 * @param tupleStoreName
 	 */
@@ -197,23 +209,19 @@ public class TupleStoreZookeeperObserver {
 		final DistributionRegionEntity tableEntity = new DistributionRegionEntity(
 				distributionGroup, tupleStoreName.getRegionId().getAsLong());
 		
-		synchronized (knownRegions) {
-			if(knownRegions.contains(tableEntity)) {
+		knownRegions.add(tableEntity);
+		
+		synchronized (observedGroups) {
+			if(observedGroups.contains(distributionGroup)) {
 				return;
 			}
-			
-			// Register callback
-			final DistributionRegionCallback callback = (e, r) -> {
-				handleCallback(tableEntity, e, r);
-			};
 			
 			try {
 				final SpacePartitioner spacePartitioner = SpacePartitionerCache.getInstance()
 						.getSpacePartitionerForGroupName(distributionGroup);
 				
-				spacePartitioner.registerCallback(callback);
-				
-				knownRegions.add(tableEntity);
+				spacePartitioner.registerCallback((e, r) -> handleCallback(e, r));
+				observedGroups.add(distributionGroup);
 				
 			} catch (BBoxDBException e) {
 				logger.error("Unable to register callback", e);
@@ -227,19 +235,17 @@ public class TupleStoreZookeeperObserver {
 	 * When the region is split, the local data can be removed
 	 * When the region is merged and deleted in Zookeeper, the local data can also be removed
 	 * 
-	 * @param entityToObserver
 	 * @param event
 	 * @param eventEntity
 	 */
-	private void handleCallback(final DistributionRegionEntity entityToObserver, 
-			final DistributionRegionEvent event, final DistributionRegion eventEntity) {
+	private void handleCallback(final DistributionRegionEvent event, final DistributionRegion eventEntity) {
 		
 		final String groupName = eventEntity.getDistributionGroupName();
 		final DistributionRegionEntity callbackEntity = new DistributionRegionEntity(groupName, eventEntity.getRegionId());
 		
 		try {
 			if(event == DistributionRegionEvent.REMOVED) {
-				if(callbackEntity.equals(entityToObserver)) {
+				if(knownRegions.remove(callbackEntity)) {
 					logger.info("The region {} has merged, deleted local data", callbackEntity);
 					registry.deleteDataOfDistributionRegion(groupName, eventEntity.getRegionId());
 				}
@@ -248,7 +254,7 @@ public class TupleStoreZookeeperObserver {
 				registry.deleteDataOfDistributionRegion(groupName, eventEntity.getRegionId());
 			} 
 			
-			storeAdapter.getAllTables(groupName, w -> handleTableDelete(w));
+			storeAdapter.getAllTables(groupName, tableWatcher);
 
 		} catch(ZookeeperNotFoundException e1) {
 			logger.info("Got zookeeper not found exception while reading table versions");
