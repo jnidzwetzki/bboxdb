@@ -54,7 +54,7 @@ public class CancelRequestHandler implements RequestHandler {
 			
 			final Map<Short, ClientQuery> activeQueries = clientConnectionHandler.getActiveQueries();
 			
-			final ClientQuery clientQuery = activeQueries.get(queryToCancel);
+			final ClientQuery clientQuery = activeQueries.remove(queryToCancel);
 
 			if(clientQuery != null) {
 				clientQuery.close();

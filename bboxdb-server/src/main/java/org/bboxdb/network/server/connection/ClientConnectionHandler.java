@@ -75,6 +75,7 @@ import org.bboxdb.network.server.connection.lock.LockHelper;
 import org.bboxdb.network.server.connection.lock.LockManager;
 import org.bboxdb.network.server.query.ClientQuery;
 import org.bboxdb.network.server.query.ErrorMessages;
+import org.bboxdb.network.server.query.QueryClosedException;
 import org.bboxdb.storage.entity.MultiTuple;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManagerRegistry;
 import org.slf4j.Logger;
@@ -648,34 +649,46 @@ public class ClientConnectionHandler extends ExceptionSafeRunnable {
 
 		final Runnable queryRunable = new ExceptionSafeRunnable() {
 
+			/**
+			 * The executed query
+			 */
+			private ClientQuery clientQuery;
+
 			@Override
 			protected void runThread() throws IOException, PacketEncodeException, BBoxDBException {
-				final ClientQuery clientQuery = activeQueries.get(querySequence);
+				clientQuery = activeQueries.get(querySequence);
 
 				if(clientQuery == null) {
-					logger.error("Unable to resume query {}, not found", querySequence);
+					logger.debug("Unable to resume query {}, not found", querySequence);
+					writeResultPackage(new ErrorResponse(packageSequence, ErrorMessages.ERROR_QUERY_NOT_FOUND));
 					return;
 				}
 
-				clientQuery.fetchAndSendNextTuples(packageSequence);
+				try {
+					clientQuery.fetchAndSendNextTuples(packageSequence);
+				} catch(QueryClosedException e) {
+					logger.debug("Query {} is closed by the client", querySequence);
+					afterExceptionHook();
+					return;
+				}
 
 				if(clientQuery.isQueryDone()) {
 					logger.info("Query {} is done with {} tuples, removing iterator ",
 							querySequence,
 							clientQuery.getTotalSendTuples());
 					clientQuery.close();
-					activeQueries.remove(querySequence);
+					activeQueries.remove(querySequence, clientQuery);
 				}
 			}
 
 			@Override
 			protected void afterExceptionHook() {
 				
-				// Remove the failed query, the client reuses the sequence number
-				final ClientQuery failedQuery = activeQueries.remove(querySequence);
-				
-				if(failedQuery != null) {
-					failedQuery.close();
+				// Remove the failed query, the client reuses the sequence number. A canceled query is 
+				// already removed and the sequence number could belong to a new query.
+				if(clientQuery != null) {
+					activeQueries.remove(querySequence, clientQuery);
+					clientQuery.close();
 				}
 				
 				try {

@@ -17,6 +17,8 @@
  *******************************************************************************/
 package org.bboxdb.test.network;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -30,13 +32,18 @@ import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
 import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.misc.BBoxDBException;
+import org.bboxdb.network.NetworkPackageDecoder;
+import org.bboxdb.network.packets.request.CancelRequest;
 import org.bboxdb.network.packets.response.MultipleTupleEndResponse;
 import org.bboxdb.network.routing.DistributionRegionHandlingFlag;
 import org.bboxdb.network.routing.RoutingHeader;
 import org.bboxdb.network.routing.RoutingHop;
 import org.bboxdb.network.server.connection.ClientConnectionHandler;
+import org.bboxdb.network.server.connection.handler.request.CancelRequestHandler;
+import org.bboxdb.network.server.connection.lock.LockManager;
 import org.bboxdb.network.server.query.ClientQuery;
 import org.bboxdb.network.server.query.KeyClientQuery;
+import org.bboxdb.network.server.query.QueryClosedException;
 import org.bboxdb.network.server.query.StreamClientQuery;
 import org.bboxdb.query.queryprocessor.operator.FullTablescanOperator;
 import org.bboxdb.storage.StorageManagerException;
@@ -260,6 +267,53 @@ public class TestClientQuery extends BBoxDBTestEnvironment {
 				ArgumentMatchers.isA(MultipleTupleEndResponse.class));
 
 		Assert.assertThrows(StorageManagerException.class, () -> manager.getVersionsForTuple("key"));
+	}
+
+	/**
+	 * The query is canceled while it reads the table
+	 */
+	@Test(timeout=60000)
+	public void testQueryIsClosedDuringRead() throws Exception {
+		registry.getTupleStoreManager(TABLE.cloneWithDifferntRegionId(0))
+			.put(new Tuple("key2", new Hyperrectangle(1d, 1d, 1d, 1d), "value".getBytes()));
+
+		final ClientQuery query = getStreamQuery(0);
+
+		// Close the query in another thread after the first tuple is sent
+		Mockito.doAnswer(i -> {
+			final Thread thread = new Thread(() -> query.close());
+			thread.start();
+			thread.join();
+			return null;
+		}).when(connectionHandler).writeResultTuple(Mockito.anyShort(), Mockito.any(), Mockito.anyBoolean());
+
+		Assert.assertThrows(QueryClosedException.class, () -> query.fetchAndSendNextTuples((short) 1));
+		Assert.assertEquals(1, query.getTotalSendTuples());
+		Assert.assertTrue(query.isQueryDone());
+		Mockito.verify(connectionHandler, Mockito.never()).writeResultPackage(
+				ArgumentMatchers.isA(MultipleTupleEndResponse.class));
+	}
+
+	/**
+	 * A canceled query is removed, otherwise it would count as running query
+	 */
+	@Test(timeout=60000)
+	public void testCanceledQueryIsRemoved() throws Exception {
+		final ClientQuery query = Mockito.mock(ClientQuery.class);
+		final Map<Short, ClientQuery> activeQueries = new HashMap<>();
+		activeQueries.put((short) 5, query);
+
+		Mockito.when(connectionHandler.getActiveQueries()).thenReturn(activeQueries);
+		Mockito.when(connectionHandler.getLockManager()).thenReturn(new LockManager());
+
+		final ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
+		new CancelRequest((short) 6, (short) 5).writeToOutputStream(outputStream);
+		final ByteBuffer encodedPackage = NetworkPackageDecoder.encapsulateBytes(outputStream.toByteArray());
+
+		new CancelRequestHandler().handleRequest(encodedPackage, (short) 6, connectionHandler);
+
+		Mockito.verify(query).close();
+		Assert.assertTrue(activeQueries.isEmpty());
 	}
 
 	/**

@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.bboxdb.commons.CloseableHelper;
 import org.bboxdb.distribution.partitioner.SpacePartitioner;
@@ -103,6 +104,16 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 	 * Has the client requested certain regions?
 	 */
 	private final boolean routedQuery;
+
+	/**
+	 * The lock for the active operator
+	 */
+	private final ReentrantLock operatorLock = new ReentrantLock();
+
+	/**
+	 * Is the query closed?
+	 */
+	private volatile boolean closed = false;
 
 	/**
 	 * The Logger
@@ -191,10 +202,33 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 	public void fetchAndSendNextTuples(final short packageSequence)
 			throws IOException, PacketEncodeException, BBoxDBException {
 
+		operatorLock.lock();
+
+		try {
+			readAndSendNextTuples(packageSequence);
+		} finally {
+			operatorLock.unlock();
+
+			// The query was closed while the operator was in use
+			if(closed) {
+				close();
+			}
+		}
+	}
+
+	/**
+	 * Read and send the next tuples
+	 * @param packageSequence
+	 */
+	private void readAndSendNextTuples(final short packageSequence)
+			throws IOException, PacketEncodeException, BBoxDBException {
+
 		long sendTuplesInThisPage = 0;
 		clientConnectionHandler.writeResultPackage(new MultipleTupleStartResponse(packageSequence));
 
 		while(! isDataExhausted()) {
+
+			throwExceptionIfClosed();
 
 			if(activeOperatorIterator == null) {
 				setupNewIterator();
@@ -214,6 +248,8 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 				clientConnectionHandler.writeResultTuple(packageSequence, tuple, false);
 				totalSendTuples++;
 				sendTuplesInThisPage++;
+
+				throwExceptionIfClosed();
 			}
 
 			closeIteratorNE();
@@ -222,6 +258,16 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 		// All tuples are send
 		clientConnectionHandler.writeResultPackage(new MultipleTupleEndResponse(packageSequence));
 		clientConnectionHandler.flushPendingCompressionPackages();
+	}
+
+	/**
+	 * Stop the processing when the query is closed by another thread
+	 * @throws QueryClosedException
+	 */
+	private void throwExceptionIfClosed() throws QueryClosedException {
+		if(closed) {
+			throw new QueryClosedException("Query " + querySequence + " is closed");
+		}
 	}
 
 	/**
@@ -289,7 +335,16 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 	@Override
 	public void close() {
 		logger.debug("Closing query {} (send {} result tuples)", querySequence, totalSendTuples);
-		closeIteratorNE();
+		closed = true;
+
+		// The reading thread closes the operator when the operator is in use
+		if(operatorLock.tryLock()) {
+			try {
+				closeIteratorNE();
+			} finally {
+				operatorLock.unlock();
+			}
+		}
 	}
 
 	/* (non-Javadoc)
