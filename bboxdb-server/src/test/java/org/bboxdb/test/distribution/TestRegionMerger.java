@@ -256,6 +256,11 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 		spacePartitioner.waitUntilNodeStateIs(parent, DistributionRegionState.ACTIVE);
 		Assert.assertTrue("The write is accepted, but the tuple is lost", rejected.get());
 
+		// The routing contains the children until they are deleted
+		while(! parent.getDirectChildren().isEmpty()) {
+			Thread.sleep(10);
+		}
+
 		// The client repeats the write with an updated routing
 		RedistributionTestHelper.insertTuple(RedistributionTestHelper.buildTuple(TUPLES), TABLE, parent, registry);
 		Assert.assertEquals(1, registry.getTupleStoreManager(getLocalTable(parent))
