@@ -22,10 +22,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
@@ -195,6 +193,16 @@ public class TupleStoreManagerRegistry implements BBoxDBService {
 	 * @return
 	 */
 	public synchronized boolean shutdownSStable(final TupleStoreName table) {
+		return shutdownSStable(table, false);
+	}
+
+	/**
+	 * Shut down the storage manager for a given relation
+	 * @param table
+	 * @param discardData - Don't write the in memory data to disk
+	 * @return
+	 */
+	private synchronized boolean shutdownSStable(final TupleStoreName table, final boolean discardData) {
 
 		if(! managerInstances.containsKey(table)) {
 			return false;
@@ -202,7 +210,12 @@ public class TupleStoreManagerRegistry implements BBoxDBService {
 
 		logger.info("Shutting down SSTable manager for: {}", table);
 		final TupleStoreManager sstableManager = managerInstances.remove(table);
-		sstableManager.shutdown();
+		
+		if(discardData) {
+			sstableManager.shutdownAndDiscardData();
+		} else {
+			sstableManager.shutdown();
+		}
 
 		try {
 			sstableManager.awaitShutdown();
@@ -285,7 +298,7 @@ public class TupleStoreManagerRegistry implements BBoxDBService {
 
 		synchronized (this) {
 			if(managerInstances.containsKey(table)) {
-				shutdownSStable(table);
+				shutdownSStable(table, true);
 			}
 
 			if(! tupleStoreLocations.containsKey(table)) {
@@ -420,20 +433,6 @@ public class TupleStoreManagerRegistry implements BBoxDBService {
 	private void shutdownAndDeleteTablesForPredicate(final Predicate<TupleStoreName> deleteTablePredicate)
 			throws StorageManagerException {
 
-		// Create a copy of the key set to allow deletions (performed by shutdown) during iteration
-		final Set<TupleStoreName> copyOfInstances = new HashSet<>();
-		
-		synchronized (this) {
-			copyOfInstances.addAll(managerInstances.keySet());
-		}
-		
-		for(final TupleStoreName tupleStoreName : copyOfInstances) {
-			if(deleteTablePredicate.test(tupleStoreName)) {
-				shutdownSStable(tupleStoreName);
-			}
-		}
-
-		// Storage on disk
 		final List<TupleStoreName> allTables = getAllTables();
 		for(final TupleStoreName tupleStoreName : allTables) {
 			if(deleteTablePredicate.test(tupleStoreName)) {

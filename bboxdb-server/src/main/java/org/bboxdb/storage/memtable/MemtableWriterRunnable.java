@@ -25,6 +25,7 @@ import org.bboxdb.commons.FileSizeHelper;
 import org.bboxdb.commons.RejectedException;
 import org.bboxdb.commons.concurrent.ExceptionSafeRunnable;
 import org.bboxdb.storage.entity.MemtableAndTupleStoreManagerPair;
+import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreName;
 import org.bboxdb.storage.sstable.SSTableCreator;
 import org.bboxdb.storage.sstable.SSTableWriter;
@@ -95,11 +96,37 @@ public class MemtableWriterRunnable extends ExceptionSafeRunnable {
 	 */
 	protected void flushMemtableToDisk(final Memtable memtable, final TupleStoreManager sstableManager) {
 		
+		if(! sstableManager.beginMemtableFlush()) {
+			logger.debug("The data of {} is discarded, skipping flush", sstableManager.getTupleStoreName());
+			return;
+		}
+		
+		final boolean flushed;
+		
+		try {
+			flushed = writeAndReplaceMemtable(memtable, sstableManager);
+		} finally {
+			sstableManager.endMemtableFlush();
+		}
+		
+		if(flushed) {
+			sendCallbacks(memtable, sstableManager);
+		}
+	}
+	
+	/**
+	 * Write the memtable to disk and replace it with the written sstable
+	 * @param memtable
+	 * @param sstableManager 
+	 * @return true if the memtable is replaced
+	 */
+	private boolean writeAndReplaceMemtable(final Memtable memtable, final TupleStoreManager sstableManager) {
+		
 		final boolean aquired = memtable.acquire();
 		
 		if(! aquired) {
 			logger.error("Memtable should be flushed but can't aqired");
-			return;
+			return false;
 		}
 		
 		SSTableFacade facade = null;
@@ -119,13 +146,14 @@ public class MemtableWriterRunnable extends ExceptionSafeRunnable {
 			}
 			
 			sstableManager.replaceMemtableWithSSTable(memtable, facade);						
-			sendCallbacks(memtable, sstableManager);	
 
 			// Schedule for deletion and release the global TupleStoreManager aquire
 			memtable.deleteOnClose();
 			memtable.release();
+			return true;
 		}  catch (Throwable e) {
 			handleErrorDuringMemtableWrite(facade, e); 
+			return false;
 		} finally {
 			// Release our aquire
 			memtable.release();
@@ -203,7 +231,18 @@ public class MemtableWriterRunnable extends ExceptionSafeRunnable {
 				dataDirectory, tupleStoreName, tableNumber, numberOfEntries, SSTableCreator.MEMTABLE)) {
 
 			ssTableWriter.open();
-			ssTableWriter.addTuples(memtable.getSortedTupleList());
+			
+			for(final Tuple tuple : memtable.getSortedTupleList()) {
+				
+				// The table is deleted, don't let the deletion wait until all data is written
+				if(sstableManager.isDataDiscarded()) {
+					ssTableWriter.setErrorFlag();
+					throw new RejectedException("The table is deleted: " + tupleStoreName);
+				}
+				
+				ssTableWriter.addTuple(tuple);
+			}
+			
 			return tableNumber;
 		} catch (Exception e) {
 			throw e;

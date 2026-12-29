@@ -43,7 +43,6 @@ import org.bboxdb.storage.util.TupleHelper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.hash.BloomFilter;
 import com.google.common.io.CountingOutputStream;
 
@@ -235,9 +234,12 @@ public class SSTableWriter implements AutoCloseable {
 				sstableIndexOutputStream = null;
 			}
 			
-			writeSpatialIndex();
-			writeBloomFilter();
-			writeMetadata();
+			// The files are deleted after an error
+			if(! exceptionDuringWrite) {
+				writeSpatialIndex();
+				writeBloomFilter();
+				writeMetadata();
+			}
 			
 		} catch (IOException e) {
 			exceptionDuringWrite = true;
@@ -314,9 +316,8 @@ public class SSTableWriter implements AutoCloseable {
 	}
 	
 	/**
-	 * Set the error flag
+	 * Set the error flag, the written files are deleted on close
 	 */
-	@VisibleForTesting
 	public void setErrorFlag() {
 		exceptionDuringWrite = true;
 	}

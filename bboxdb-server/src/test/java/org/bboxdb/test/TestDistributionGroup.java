@@ -17,13 +17,18 @@
  *******************************************************************************/
 package org.bboxdb.test;
 
+import java.util.concurrent.TimeUnit;
+
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.DistributionGroupConfigurationCache;
 import org.bboxdb.distribution.region.DistributionRegion;
+import org.bboxdb.distribution.region.DistributionRegionHelper;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.junit.Assert;
 import org.junit.Test;
+
+import com.google.common.util.concurrent.Uninterruptibles;
 
 public class TestDistributionGroup {
 
@@ -117,5 +122,48 @@ public class TestDistributionGroup {
 		Assert.assertEquals(config1, config2);
 		Assert.assertEquals(config1.hashCode(), config2.hashCode());
 	}
-	
+
+	/**
+	 * The lookup of removed regions must not wait
+	 * @throws InterruptedException 
+	 */
+	@Test(timeout=60000)
+	public void testLookupOfRemovedRegion() throws InterruptedException {
+		final DistributionRegion root = createDistributionGroup(2);
+		final DistributionRegion child = new DistributionRegion("foo", root, root.getConveringBox(), 1);
+		final DistributionRegion grandchild = new DistributionRegion("foo", child, root.getConveringBox(), 2);
+		child.addChildren(0, grandchild);
+		root.addChildren(0, child);
+
+		Assert.assertEquals(child, DistributionRegionHelper.getDistributionRegionForNamePrefix(root, 1));
+		Assert.assertEquals(grandchild, DistributionRegionHelper.getDistributionRegionForNamePrefix(root, 2));
+
+		Assert.assertEquals(child, root.removeChildren(0));
+
+		final long beginTime = System.nanoTime();
+		Assert.assertNull(DistributionRegionHelper.getDistributionRegionForNamePrefix(root, 1));
+		Assert.assertNull(DistributionRegionHelper.getDistributionRegionForNamePrefix(root, 2));
+		final long elapsedTime = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - beginTime);
+
+		Assert.assertTrue("Lookup took " + elapsedTime + " ms", elapsedTime < 1000);
+	}
+
+	/**
+	 * The lookup has to wait for regions that are not known yet
+	 * @throws InterruptedException 
+	 */
+	@Test(timeout=60000)
+	public void testLookupOfLateRegion() throws InterruptedException {
+		final DistributionRegion root = createDistributionGroup(2);
+		final DistributionRegion child = new DistributionRegion("foo", root, root.getConveringBox(), 1);
+
+		final Thread addThread = new Thread(() -> {
+			Uninterruptibles.sleepUninterruptibly(500, TimeUnit.MILLISECONDS);
+			root.addChildren(0, child);
+		});
+
+		addThread.start();
+		Assert.assertEquals(child, DistributionRegionHelper.getDistributionRegionForNamePrefix(root, 1));
+		addThread.join();
+	}
 }

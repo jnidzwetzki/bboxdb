@@ -51,6 +51,8 @@ import org.junit.BeforeClass;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class TestStorageRegistry extends BBoxDBTestEnvironment {
 	
@@ -63,6 +65,11 @@ public class TestStorageRegistry extends BBoxDBTestEnvironment {
 	 * The storage registry
 	 */
 	private static TupleStoreManagerRegistry storageRegistry;
+	
+	/**
+	 * The logger
+	 */
+	private final static Logger logger = LoggerFactory.getLogger(TestStorageRegistry.class);
 	
 	/**
 	 * The storage directory for tests with an own registry
@@ -204,12 +211,7 @@ public class TestStorageRegistry extends BBoxDBTestEnvironment {
 	 */
 	@Test(timeout=60000)
 	public void testShutdownDuringTableClose() throws Exception {
-		final BBoxDBConfiguration configuration = new BBoxDBConfiguration();
-		configuration.setStorageDirectories(Arrays.asList(temporaryFolder.getRoot().getAbsolutePath()));
-		configuration.setMemtableFlushThreadsPerStorage(1);
-		
-		final TupleStoreManagerRegistry registry = new TupleStoreManagerRegistry(configuration);
-		registry.init();
+		final TupleStoreManagerRegistry registry = getRegistryWithOneFlushThread();
 		
 		final TupleStoreName blockingTable = new TupleStoreName("grouptest5_blocking_1");
 		final TupleStoreName closedTable = new TupleStoreName("grouptest5_closed_1");
@@ -267,6 +269,122 @@ public class TestStorageRegistry extends BBoxDBTestEnvironment {
 		shutdownThread.join(10000);
 		Assert.assertFalse("Registry is not stopped", shutdownThread.isAlive());
 		Assert.assertTrue(closedManager.isShutdownComplete());
+	}
+
+	/**
+	 * Delete a table while the flush thread is busy. The in memory data is deleted 
+	 * too, so the deletion must not wait until the data is written to disk.
+	 */
+	@Test(timeout=60000)
+	public void testDeleteTableWithoutFlush() throws Exception {
+		final TupleStoreManagerRegistry registry = getRegistryWithOneFlushThread();
+		
+		final TupleStoreName blockingTable = new TupleStoreName("grouptest5_blocking_1");
+		final TupleStoreName deletedTable = new TupleStoreName("grouptest5_deleted_1");
+		final Tuple tuple = new Tuple("1", Hyperrectangle.FULL_SPACE, "abc".getBytes());
+		
+		// Keep the flush thread busy
+		final CountDownLatch flushThreadBusy = new CountDownLatch(1);
+		final CountDownLatch continueFlush = new CountDownLatch(1);
+		
+		registry.registerSSTableFlushCallback((table, timestamp) -> {
+			if(table.equals(blockingTable)) {
+				flushThreadBusy.countDown();
+				
+				try {
+					continueFlush.await();
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			}
+		});
+		
+		try {
+			final TupleStoreManager blockingManager = registry.createTable(blockingTable, new TupleStoreConfiguration());
+			blockingManager.put(tuple);
+			blockingManager.initNewMemtable();
+			flushThreadBusy.await();
+			
+			// One memtable is waiting for the flush and one is active
+			final TupleStoreManager deletedManager = registry.createTable(deletedTable, new TupleStoreConfiguration());
+			deletedManager.put(tuple);
+			deletedManager.initNewMemtable();
+			deletedManager.put(tuple);
+			
+			final Thread deleteThread = new Thread(() -> {
+				try {
+					registry.deleteTable(deletedTable);
+				} catch (StorageManagerException e) {
+					logger.error("Unable to delete table", e);
+				}
+			});
+			
+			deleteThread.setDaemon(true);
+			deleteThread.start();
+			deleteThread.join(10000);
+			
+			Assert.assertFalse("The deletion waits for the flush", deleteThread.isAlive());
+			Assert.assertFalse(getTableDir(deletedTable).exists());
+		} finally {
+			continueFlush.countDown();
+		}
+		
+		registry.shutdown();
+		Assert.assertFalse(getTableDir(deletedTable).exists());
+	}
+	
+	/**
+	 * Delete a table while the data is written to disk. No 
+	 * files of the aborted write should be left.
+	 */
+	@Test(timeout=60000)
+	public void testDeleteTableDuringFlush() throws Exception {
+		final TupleStoreManagerRegistry registry = getRegistryWithOneFlushThread();
+		final TupleStoreName table = new TupleStoreName("grouptest5_deleted_1");
+		
+		for(int run = 0; run < 10; run++) {
+			final TupleStoreManager manager = registry.createTable(table, new TupleStoreConfiguration());
+			
+			for(int i = 0; i < 20000; i++) {
+				manager.put(new Tuple(Integer.toString(i), Hyperrectangle.FULL_SPACE, "abc".getBytes()));
+			}
+			
+			manager.initNewMemtable();
+			
+			// Abort the write at different positions
+			Thread.sleep(run * 10);
+			registry.deleteTable(table);
+			
+			Assert.assertFalse(getTableDir(table).exists());
+		}
+		
+		// The flush thread still works
+		final TupleStoreManager manager = registry.createTable(table, new TupleStoreConfiguration());
+		manager.put(new Tuple("1", Hyperrectangle.FULL_SPACE, "abc".getBytes()));
+		Assert.assertTrue(manager.flush());
+		Assert.assertEquals(1, manager.getSstableFacades().size());
+		
+		registry.shutdown();
+	}
+	
+	/**
+	 * Get a registry with an own storage directory and only one flush thread
+	 */
+	private TupleStoreManagerRegistry getRegistryWithOneFlushThread() throws InterruptedException, BBoxDBException {
+		final BBoxDBConfiguration configuration = new BBoxDBConfiguration();
+		configuration.setStorageDirectories(Arrays.asList(temporaryFolder.getRoot().getAbsolutePath()));
+		configuration.setMemtableFlushThreadsPerStorage(1);
+		
+		final TupleStoreManagerRegistry registry = new TupleStoreManagerRegistry(configuration);
+		registry.init();
+		return registry;
+	}
+	
+	/**
+	 * Get the directory of the table
+	 */
+	private File getTableDir(final TupleStoreName table) {
+		return new File(SSTableHelper.getSSTableDir(temporaryFolder.getRoot().getAbsolutePath(), table));
 	}
 	
 }

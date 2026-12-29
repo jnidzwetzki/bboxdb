@@ -103,7 +103,8 @@ public class DistributionRegionHelper {
 	}
 
 	/**
-	 * Find the region for the given name prefix
+	 * Find the region for the given name prefix. The method waits for regions that are 
+	 * not known yet. For already removed regions, null is returned immediately.
 	 * @param searchNameprefix
 	 * @return
 	 * @throws InterruptedException
@@ -119,11 +120,17 @@ public class DistributionRegionHelper {
 
 			@Override
 			public DistributionRegion call() throws Exception {
-				return region
+				final Optional<DistributionRegion> foundRegion = region
 					.getThisAndChildRegions()
 					.stream()
 					.filter(r -> r.getRegionId() == searchNameprefix)
-					.findAny().orElseThrow(() -> new Exception("Unable to get distribution region"));
+					.findAny();
+
+				if(! foundRegion.isPresent() && region.isRegionRemoved(searchNameprefix)) {
+					return null;
+				}
+
+				return foundRegion.orElseThrow(() -> new Exception("Unable to get distribution region"));
 			}
 		};
 

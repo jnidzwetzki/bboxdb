@@ -22,6 +22,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
@@ -68,6 +69,11 @@ public final class DistributionRegion {
 	private final long regionid;
 
 	/**
+	 * The ids of the regions that were removed from the tree (only used in the root element)
+	 */
+	private final Set<Long> removedRegionIds;
+
+	/**
 	 * The root pointer of the root element of the tree
 	 */
 	public final static DistributionRegion ROOT_NODE_ROOT_POINTER = null;
@@ -94,6 +100,7 @@ public final class DistributionRegion {
 		this.regionid = regionid;
 		this.systems = new ArrayList<>();
 		this.children = new ConcurrentHashMap<>();
+		this.removedRegionIds = ConcurrentHashMap.newKeySet();
 	}
 
 	/**
@@ -319,7 +326,23 @@ public final class DistributionRegion {
 	 * @return
 	 */
 	public DistributionRegion removeChildren(final long childrenNumber) {
+		final DistributionRegion child = children.get(childrenNumber);
+
+		if(child != null) {
+			final Set<Long> removedIds = getRootRegion().removedRegionIds;
+			child.getThisAndChildRegions().forEach(r -> removedIds.add(r.getRegionId()));
+		}
+
 		return children.remove(childrenNumber);
+	}
+
+	/**
+	 * Was the region with the given id removed from the tree? Region ids are never reused.
+	 * @param regionId
+	 * @return
+	 */
+	public boolean isRegionRemoved(final long regionId) {
+		return getRootRegion().removedRegionIds.contains(regionId);
 	}
 
 	/**

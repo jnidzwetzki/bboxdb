@@ -110,6 +110,21 @@ public class TupleStoreManager implements BBoxDBService {
 	protected final BlockingQueueWithSingleExecutor callbackExecutor;
 	
 	/**
+	 * The number of memtables that are currently written to disk
+	 */
+	private int runningMemtableFlushes = 0;
+	
+	/**
+	 * Is the data of the table discarded, because the table is deleted?
+	 */
+	private volatile boolean dataDiscarded = false;
+	
+	/**
+	 * The mutex for the memtable flush state
+	 */
+	private final Object flushMutex = new Object();
+	
+	/**
 	 * The get performance counter
 	 */
 	private final static Summary getRequestLatency = Summary.build()
@@ -191,6 +206,22 @@ public class TupleStoreManager implements BBoxDBService {
 	 */
 	@Override
 	public void shutdown() {
+		shutdown(false);
+	}
+
+	/**
+	 * Shutdown the instance of a table that is deleted. The in memory 
+	 * data is discarded and not written to disk.
+	 */
+	public void shutdownAndDiscardData() {
+		shutdown(true);
+	}
+
+	/**
+	 * Shutdown the instance
+	 * @param discardData
+	 */
+	private void shutdown(final boolean discardData) {
 		logger.info("Shuting down the instance for table: {}", tupleStoreName.getFullname());
 
 		if(! serviceState.isInRunningState()) {
@@ -203,7 +234,10 @@ public class TupleStoreManager implements BBoxDBService {
 
 		// Flush only when memtable is in RW state, otherwise the memtable flush callbacks
 		// could not be processed
-		if(tupleStoreInstances.getState() == TupleStoreManagerState.READ_WRITE) {
+		if(discardData) {
+			logger.info("Discarding in memory data for shutdown");
+			discardInMemoryData();
+		} else if(tupleStoreInstances.getState() == TupleStoreManagerState.READ_WRITE) {
 			logger.info("Flushing tables for shutdown");
 			flush();
 		} else {
@@ -214,6 +248,74 @@ public class TupleStoreManager implements BBoxDBService {
 
 		serviceState.dispatchToTerminated();
 		logger.info("Shutdown done");
+	}
+
+	/**
+	 * Discard all in memory data. Running memtable flushes are aborted.
+	 */
+	private void discardInMemoryData() {
+		setToReadOnly();
+		
+		synchronized (flushMutex) {
+			dataDiscarded = true;
+			
+			boolean interrupted = false;
+			
+			while(runningMemtableFlushes > 0) {
+				try {
+					flushMutex.wait();
+				} catch (InterruptedException e) {
+					// The files of the table are deleted afterwards, the writers have to be done
+					interrupted = true;
+				}
+			}
+			
+			if(interrupted) {
+				Thread.currentThread().interrupt();
+			}
+		}
+		
+		for(final ReadOnlyTupleStore memtable : tupleStoreInstances.getAllInMemoryStorages()) {
+			if(memtable != null) {
+				memtable.deleteOnClose();
+				memtable.release();
+			}
+		}
+	}
+	
+	/**
+	 * Start the flush of a memtable. When the method returns true, 
+	 * endMemtableFlush() has to be called after the flush.
+	 * 
+	 * @return false if the data is discarded and must not be written
+	 */
+	public boolean beginMemtableFlush() {
+		synchronized (flushMutex) {
+			if(dataDiscarded) {
+				return false;
+			}
+			
+			runningMemtableFlushes++;
+			return true;
+		}
+	}
+	
+	/**
+	 * The flush of a memtable is done
+	 */
+	public void endMemtableFlush() {
+		synchronized (flushMutex) {
+			runningMemtableFlushes--;
+			flushMutex.notifyAll();
+		}
+	}
+	
+	/**
+	 * Is the data of the table discarded?
+	 * @return
+	 */
+	public boolean isDataDiscarded() {
+		return dataDiscarded;
 	}
 
 	/**
