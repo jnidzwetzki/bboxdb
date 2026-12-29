@@ -108,14 +108,12 @@ public abstract class AbstractTreeSpacePartitoner extends AbstractSpacePartition
 			final List<DistributionRegion> destination) throws BBoxDBException {
 		
 		try {
-			distributionRegionZookeeperAdapter.setStateForDistributionRegion(sourceRegion, 
-					DistributionRegionState.ACTIVE);
+			setStateWithRetry(sourceRegion, DistributionRegionState.ACTIVE);
 			
-			for(final DistributionRegion childRegion : destination) {
-				logger.info("Deleting child after failed split: {}", childRegion.getIdentifier());
-				distributionRegionZookeeperAdapter.deleteChild(childRegion);
-			}
-			
+			// The split could have failed while the children were created. In this case, 
+			// the destination is empty. So, delete all children that exist in zookeeper.
+			logger.info("Deleting children after failed split: {}", sourceRegion.getIdentifier());
+			distributionRegionZookeeperAdapter.deleteAllChildren(sourceRegion);
 		} catch (ZookeeperException e) {
 			throw new BBoxDBException(e);
 		}
@@ -128,13 +126,10 @@ public abstract class AbstractTreeSpacePartitoner extends AbstractSpacePartition
 		try {
 			// Activate the children first, so there is always a region that accepts new writes
 			for(final DistributionRegion childRegion : source) {
-				distributionRegionZookeeperAdapter.setStateForDistributionRegion(childRegion, 
-						DistributionRegionState.ACTIVE);
-				
+				setStateWithRetry(childRegion, DistributionRegionState.ACTIVE);
 			}
 			
-			distributionRegionZookeeperAdapter.setStateForDistributionRegion(source.get(0).getParent(), 
-					DistributionRegionState.SPLIT);
+			setStateWithRetry(source.get(0).getParent(), DistributionRegionState.SPLIT);
 		} catch (ZookeeperException e) {
 			throw new BBoxDBException(e);
 		}

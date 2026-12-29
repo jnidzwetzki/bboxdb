@@ -18,6 +18,7 @@
 package org.bboxdb.distribution.zookeeper;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -25,16 +26,21 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.StringTokenizer;
+import java.util.concurrent.Callable;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import org.apache.zookeeper.Watcher;
 import org.bboxdb.commons.InputParseException;
 import org.bboxdb.commons.MathUtil;
+import org.bboxdb.commons.Retryer;
+import org.bboxdb.commons.Retryer.RetryMode;
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.membership.BBoxDBInstance;
 import org.bboxdb.distribution.partitioner.DistributionRegionState;
 import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.misc.BBoxDBException;
+import org.bboxdb.misc.Const;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -300,11 +306,95 @@ public class DistributionRegionAdapter {
 		
 		final String zookeeperPath = getZookeeperPathForDistributionRegion(region);
 		
-		zookeeperClient.deleteNodesRecursive(zookeeperPath);
-		
-		if(! region.isRootElement()) {
-			final String parentPath = getZookeeperPathForDistributionRegion(region.getParent());
+		if(region.isRootElement()) {
+			executeWithRetry(() -> zookeeperClient.deleteNodesRecursive(zookeeperPath));
+		} else {
+			deleteChild(getZookeeperPathForDistributionRegion(region.getParent()), zookeeperPath);
+		}
+	}
+	
+	/**
+	 * Delete the given child. The paths are used because the region could be already 
+	 * removed from the local tree when the deletion is retried.
+	 * @param parentPath
+	 * @param childPath
+	 * @throws ZookeeperException
+	 */
+	public void deleteChild(final String parentPath, final String childPath) throws ZookeeperException {
+		executeWithRetry(() -> {
+			zookeeperClient.deleteNodesRecursive(childPath);
 			NodeMutationHelper.markNodeMutationAsComplete(zookeeperClient, parentPath);
+		});
+	}
+	
+	/**
+	 * Delete all children of the given region that exist in zookeeper. This includes children 
+	 * that are only partially created and not known in the local tree.
+	 * @param region
+	 * @throws ZookeeperException
+	 */
+	public void deleteAllChildren(final DistributionRegion region) throws ZookeeperException {
+		
+		final String path = getZookeeperPathForDistributionRegion(region);
+		final List<String> nodes = new ArrayList<>();
+		
+		executeWithRetry(() -> {
+			nodes.clear();
+			nodes.addAll(zookeeperClient.getChildren(path));
+		});
+		
+		ZookeeperException lastException = null;
+		
+		for(final String node : nodes) {
+			if(! node.startsWith(ZookeeperNodeNames.NAME_CHILDREN)) {
+				continue;
+			}
+			
+			try {
+				logger.info("Deleting: {}/{}", path, node);
+				deleteChild(path, path + "/" + node);
+			} catch (ZookeeperException e) {
+				// Try to delete the remaining children
+				logger.error("Unable to delete child: " + path + "/" + node, e);
+				lastException = e;
+			}
+		}
+		
+		if(lastException != null) {
+			throw lastException;
+		}
+	}
+	
+	/**
+	 * A zookeeper operation
+	 */
+	@FunctionalInterface
+	public interface ZookeeperOperation {
+		void execute() throws ZookeeperException, ZookeeperNotFoundException;
+	}
+	
+	/**
+	 * Execute the operation and retry it, when zookeeper is temporarily not available
+	 * @param operation
+	 * @throws ZookeeperException
+	 */
+	public static void executeWithRetry(final ZookeeperOperation operation) throws ZookeeperException {
+		
+		final Callable<Boolean> callable = () -> {
+			operation.execute();
+			return true;
+		};
+		
+		final Retryer<Boolean> retryer = new Retryer<>(Const.OPERATION_RETRY, 100, 
+				TimeUnit.MILLISECONDS, callable, RetryMode.LINEAR);
+		
+		try {
+			if(! retryer.execute()) {
+				throw new ZookeeperException(retryer.getLastException());
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new ZookeeperException(e);
 		}
 	}
 	
@@ -673,6 +763,28 @@ public class DistributionRegionAdapter {
 
 		zookeeperClient.createPersistentNode(childPath, "".getBytes(StandardCharsets.UTF_8));
 		
+		try {
+			writeNewChild(parentPath, childPath, boundingBox, distributionGroupName);
+		} catch (ZookeeperException e) {
+			logger.error("Unable to create {}, deleting it", childPath);
+			deleteChild(parentPath, childPath);
+			throw e;
+		}
+		
+		return childPath;
+	}
+	
+	/**
+	 * Write the data of the new child
+	 * @param parentPath
+	 * @param childPath
+	 * @param boundingBox
+	 * @param distributionGroupName
+	 * @throws ZookeeperException
+	 */
+	private void writeNewChild(final String parentPath, final String childPath, 
+			final Hyperrectangle boundingBox, final String distributionGroupName) throws ZookeeperException {
+		
 		final DistributionGroupAdapter distributionGroupAdapter 
 			= zookeeperClient.getDistributionGroupAdapter();
 		
@@ -694,8 +806,6 @@ public class DistributionRegionAdapter {
 			
 		NodeMutationHelper.markNodeMutationAsComplete(zookeeperClient, childPath);
 		NodeMutationHelper.markNodeMutationAsComplete(zookeeperClient, parentPath);
-
-		return childPath;
 	}
 	
 }

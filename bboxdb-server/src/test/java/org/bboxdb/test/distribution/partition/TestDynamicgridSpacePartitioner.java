@@ -21,6 +21,7 @@ import org.bboxdb.test.BBoxDBTestEnvironment;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.allocator.DummyResourceAllocator;
@@ -31,6 +32,7 @@ import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.region.DistributionRegionHelper;
 import org.bboxdb.distribution.region.DistributionRegionIdMapper;
 import org.bboxdb.distribution.zookeeper.DistributionGroupAdapter;
+import org.bboxdb.distribution.zookeeper.ZookeeperClient;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.distribution.zookeeper.ZookeeperException;
 import org.bboxdb.distribution.zookeeper.ZookeeperNotFoundException;
@@ -149,6 +151,41 @@ public class TestDynamicgridSpacePartitioner extends BBoxDBTestEnvironment {
 		final DistributionRegion regionToSplit = rootElement.getChildNumber(0).getChildNumber(0);
 
 		Assert.assertTrue(spacePartitioner.isSplitable(regionToSplit));
+	}
+
+	/**
+	 * There are not enough instances for the new regions, so the split fails. The already 
+	 * created regions have to be deleted.
+	 */
+	@Test(timeout=60_000)
+	public void testFailedSplitDeletesNewRegions() throws Exception {
+		final DistributionGroupConfiguration configuration = DistributionGroupConfigurationBuilder
+				.create(2)
+				.withReplicationFactor((short) 2)
+				.withSpacePartitioner(DynamicgridSpacePartitioner.class.getName(), "[[0.0,5.0]:[0.0,6.0]];0.5")
+				.withPlacementStrategy(DummyResourceAllocator.class.getName(), "")
+				.build();
+
+		BBoxDBTestHelper.recreateDistributionGroup(distributionGroupZookeeperAdapter, TEST_GROUP, configuration, 2);
+
+		final DynamicgridSpacePartitioner spacePartitioner = getSpacePartitioner();
+		final DistributionRegion parent = spacePartitioner.getRootNode().getChildNumber(0);
+		final DistributionRegion regionToSplit = parent.getChildNumber(0);
+		spacePartitioner.waitUntilNodeStateIs(regionToSplit, DistributionRegionState.ACTIVE);
+
+		final ZookeeperClient zookeeperClient = ZookeeperClientFactory.getZookeeperClient();
+		final String parentPath = zookeeperClient.getDistributionRegionAdapter()
+				.getZookeeperPathForDistributionRegion(parent);
+		final Set<String> oldNodes = new HashSet<>(zookeeperClient.getChildren(parentPath));
+
+		try {
+			spacePartitioner.splitRegion(regionToSplit, Arrays.asList(new Hyperrectangle(1d, 2d, 1d, 2d)));
+			Assert.fail("The split has to fail");
+		} catch (BBoxDBException e) {
+			// Expected, both instances are used by the source region
+		}
+
+		Assert.assertEquals(oldNodes, new HashSet<>(zookeeperClient.getChildren(parentPath)));
 	}
 
 	/**

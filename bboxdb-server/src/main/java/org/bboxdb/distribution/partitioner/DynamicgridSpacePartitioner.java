@@ -71,6 +71,9 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 	public List<DistributionRegion> splitNode(final DistributionRegion regionToSplit, final double splitPosition)
 			throws BBoxDBException, ResourceAllocationException {
 		
+		final List<String> createdRegions = new ArrayList<>();
+		boolean regionsReady = false;
+		
 		try {
 			logger.debug("Write split at pos {} into zookeeper", splitPosition);
 			final DistributionRegion parent = regionToSplit.getParent();
@@ -94,9 +97,11 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 			
 			final String child1Path = distributionRegionZookeeperAdapter.createNewChild(parentPath, 
 					childNumber + 1, leftBoundingBox, fullname);
+			createdRegions.add(child1Path);
 			
 			final String child2Path = distributionRegionZookeeperAdapter.createNewChild(parentPath, 
 					childNumber + 2, rightBoundingBox, fullname);
+			createdRegions.add(child2Path);
 
 			final Predicate<DistributionRegion> predicate = (r) -> r.getDirectChildren().size() == oldNumberOfhildren + 2;
 			DistributionRegionSyncerHelper.waitForPredicate(predicate, parent, distributionRegionSyncer);
@@ -121,6 +126,7 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 			waitUntilNodeStateIs(region2, DistributionRegionState.ACTIVE);
 
 			distributionRegionZookeeperAdapter.setStateForDistributionGroup(sourcePath, DistributionRegionState.SPLITTING);
+			regionsReady = true;
 
 			return Arrays.asList(region1, region2);
 		} catch (ZookeeperException | ZookeeperNotFoundException e) {
@@ -128,7 +134,27 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw new BBoxDBException(e);
-		} 
+		} finally {
+			if(! regionsReady) {
+				deleteCreatedRegions(createdRegions);
+			}
+		}
+	}
+	
+	/**
+	 * Delete the already created regions of a failed split. The caller does not know them.
+	 * @param createdRegions
+	 */
+	private void deleteCreatedRegions(final List<String> createdRegions) {
+		for(final String regionPath : createdRegions) {
+			try {
+				logger.info("Deleting region after failed split: {}", regionPath);
+				final String parentPath = regionPath.substring(0, regionPath.lastIndexOf('/'));
+				distributionRegionZookeeperAdapter.deleteChild(parentPath, regionPath);
+			} catch (ZookeeperException e) {
+				logger.error("Unable to delete region: " + regionPath, e);
+			}
+		}
 	}
 
 	@Override
@@ -194,9 +220,7 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 		try {
 			// Activate the regions first, so there is always a region that accepts new writes
 			for(final DistributionRegion childRegion : source) {
-				distributionRegionZookeeperAdapter.setStateForDistributionRegion(childRegion, 
-						DistributionRegionState.ACTIVE);
-				
+				setStateWithRetry(childRegion, DistributionRegionState.ACTIVE);
 			}
 			
 			distributionRegionZookeeperAdapter.deleteChild(destination);

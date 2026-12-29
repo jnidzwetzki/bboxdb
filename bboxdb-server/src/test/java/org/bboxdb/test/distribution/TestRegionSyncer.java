@@ -35,6 +35,7 @@ import org.bboxdb.distribution.region.DistributionRegionIdMapper;
 import org.bboxdb.distribution.region.DistributionRegionSyncer;
 import org.bboxdb.distribution.zookeeper.DistributionGroupAdapter;
 import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
+import org.bboxdb.distribution.zookeeper.ZookeeperClient;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.distribution.zookeeper.ZookeeperException;
 import org.bboxdb.misc.BBoxDBException;
@@ -43,6 +44,7 @@ import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 
 public class TestRegionSyncer extends BBoxDBTestEnvironment {
@@ -454,5 +456,30 @@ public class TestRegionSyncer extends BBoxDBTestEnvironment {
 		Assert.assertTrue(root.getChildNumber(1) != null);
 		
 		return GROUP;
+	}
+
+	/**
+	 * Zookeeper is temporarily not available, the deletion of the region has to be retried
+	 */
+	@Test(timeout=60000)
+	public void testDeleteChildWithRetry() throws Exception {
+		final ZookeeperClient client = Mockito.spy(ZookeeperClientFactory.getZookeeperClient());
+		final DistributionRegionAdapter adapter = new DistributionRegionAdapter(client);
+		final DistributionRegion root = buildSyncer().getRootNode();
+		final String rootPath = adapter.getZookeeperPathForDistributionRegion(root);
+		final String childPath = adapter.createNewChild(rootPath, 0, root.getConveringBox(), GROUP);
+
+		while(root.getChildNumber(0) == null) {
+			Thread.sleep(10);
+		}
+
+		Mockito.doThrow(new ZookeeperException("Connection loss"))
+			.doThrow(new ZookeeperException("Connection loss"))
+			.doCallRealMethod()
+			.when(client).deleteNodesRecursive(childPath);
+
+		adapter.deleteChild(root.getChildNumber(0));
+
+		Assert.assertFalse(client.exists(childPath));
 	}
 }

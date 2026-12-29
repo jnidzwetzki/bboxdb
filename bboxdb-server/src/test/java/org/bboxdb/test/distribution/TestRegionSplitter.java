@@ -32,7 +32,9 @@ import org.bboxdb.distribution.partitioner.regionsplit.RegionSplitter;
 import org.bboxdb.distribution.partitioner.regionsplit.tuplesink.NetworkTupleSink;
 import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
+import org.bboxdb.distribution.zookeeper.ZookeeperClient;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
+import org.bboxdb.distribution.zookeeper.ZookeeperNodeNames;
 import org.bboxdb.network.client.BBoxDBClient;
 import org.bboxdb.network.client.connection.BBoxDBConnection;
 import org.bboxdb.network.client.future.client.EmptyResultFuture;
@@ -146,6 +148,67 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 
 			manager.put(RedistributionTestHelper.buildTuple(TUPLES));
 			Assert.assertEquals(1, manager.get(Integer.toString(TUPLES)).size());
+		} finally {
+			registry.shutdown();
+		}
+	}
+
+	/**
+	 * There are not enough instances for the new regions. The already created regions 
+	 * have to be deleted. Otherwise, the source region can not be split again.
+	 */
+	@Test(timeout=60000)
+	public void testFailedAllocationDeletesNewRegions() throws Exception {
+		EnvironmentHelper.resetTestEnvironment();
+
+		// Both instances are used by the source region
+		final DistributionGroupConfiguration configuration = DistributionGroupConfigurationBuilder
+				.create(2)
+				.withReplicationFactor((short) 2)
+				.withPlacementStrategy(DummyResourceAllocator.class.getName(), "")
+				.build();
+
+		BBoxDBTestHelper.recreateDistributionGroup(null, TEST_GROUP, configuration, 2);
+
+		ZookeeperClientFactory.getZookeeperClient().getTupleStoreAdapter()
+			.writeTuplestoreConfiguration(TABLE, new TupleStoreConfiguration());
+
+		final SpacePartitioner spacePartitioner = SpacePartitionerCache.getInstance()
+				.getSpacePartitionerForGroupName(TEST_GROUP);
+		final DistributionRegion region = spacePartitioner.getRootNode();
+
+		final TupleStoreManagerRegistry registry = new TupleStoreManagerRegistry();
+		registry.init();
+
+		try {
+			// The samples for the split point are read from the table
+			final TupleStoreManager manager = registry.createTableIfNotExist(
+					TABLE.cloneWithDifferntRegionId(region.getRegionId()), new TupleStoreConfiguration());
+
+			for(int i = 0; i < TUPLES; i++) {
+				manager.put(RedistributionTestHelper.buildTuple(i));
+			}
+
+			final ZookeeperClient zookeeperClient = ZookeeperClientFactory.getZookeeperClient();
+			final DistributionRegionAdapter regionAdapter = zookeeperClient.getDistributionRegionAdapter();
+			final String regionPath = regionAdapter.getZookeeperPathForDistributionRegion(region);
+
+			// The split can be tried again
+			for(int i = 0; i < 2; i++) {
+				new RegionSplitter(registry).splitRegion(region, spacePartitioner, registry);
+
+				Assert.assertEquals(DistributionRegionState.ACTIVE,
+						regionAdapter.getStateForDistributionRegion(region));
+
+				final boolean hasChildren = zookeeperClient.getChildren(regionPath).stream()
+						.anyMatch(c -> c.startsWith(ZookeeperNodeNames.NAME_CHILDREN));
+
+				Assert.assertFalse("The new regions are not deleted", hasChildren);
+
+				while(! spacePartitioner.isSplitable(region)) {
+					Thread.sleep(100);
+				}
+			}
 		} finally {
 			registry.shutdown();
 		}

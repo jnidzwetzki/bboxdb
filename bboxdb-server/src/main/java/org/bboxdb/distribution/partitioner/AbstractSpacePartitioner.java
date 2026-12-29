@@ -230,16 +230,49 @@ public abstract class AbstractSpacePartitioner implements SpacePartitioner {
 			throws BBoxDBException {
 		
 		try {
-			distributionRegionZookeeperAdapter.setStateForDistributionRegion(sourceRegion, 
-					DistributionRegionState.ACTIVE);
-			
-			for(final DistributionRegion childRegion : destination) {
-				logger.info("Deleting child after failed split: {}", childRegion.getIdentifier());
-				distributionRegionZookeeperAdapter.deleteChild(childRegion);
-			}
-			
+			setStateWithRetry(sourceRegion, DistributionRegionState.ACTIVE);
+			deleteRegions(destination);
 		} catch (ZookeeperException e) {
 			throw new BBoxDBException(e);
+		}
+	}
+
+	/**
+	 * Set the state of the region. This is used to revert a failed operation, so the state 
+	 * has to be changed even if zookeeper is temporarily not available.
+	 * @param region
+	 * @param state
+	 * @throws ZookeeperException
+	 */
+	protected void setStateWithRetry(final DistributionRegion region, final DistributionRegionState state) 
+			throws ZookeeperException {
+		
+		DistributionRegionAdapter.executeWithRetry(
+				() -> distributionRegionZookeeperAdapter.setStateForDistributionRegion(region, state));
+	}
+	
+	/**
+	 * Delete the given regions. When one region can not be deleted, the remaining regions 
+	 * are deleted nevertheless.
+	 * @param regions
+	 * @throws ZookeeperException
+	 */
+	protected void deleteRegions(final List<DistributionRegion> regions) throws ZookeeperException {
+		
+		ZookeeperException lastException = null;
+		
+		for(final DistributionRegion region : regions) {
+			try {
+				logger.info("Deleting region after failed split: {}", region.getIdentifier());
+				distributionRegionZookeeperAdapter.deleteChild(region);
+			} catch (ZookeeperException e) {
+				logger.error("Unable to delete region: " + region.getIdentifier(), e);
+				lastException = e;
+			}
+		}
+		
+		if(lastException != null) {
+			throw lastException;
 		}
 	}
 
