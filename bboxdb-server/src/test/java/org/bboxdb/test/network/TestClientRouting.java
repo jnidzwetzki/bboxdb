@@ -226,6 +226,45 @@ public class TestClientRouting extends BBoxDBTestEnvironment {
 	}
 
 	/**
+	 * The first server does not store the region of the first tuple, the remaining tuples have to be repaired
+	 */
+	@Test(timeout=60000)
+	public void testReadRepairWithTupleOfOtherServer() throws Exception {
+		final DistributionRegion parent = region;
+		nextSplitPosition = 50;
+		splitRegion();
+
+		final BBoxDBInstance instance1 = new BBoxDBInstance("192.0.2.1:50599");
+		final BBoxDBInstance instance2 = new BBoxDBInstance("192.0.2.2:50599");
+		final DistributionRegion right = parent.getDirectChildren().stream()
+				.filter(r -> ! r.equals(region))
+				.findFirst()
+				.get();
+
+		RedistributionTestHelper.moveRegion(region, instance1, instance2);
+		RedistributionTestHelper.moveRegion(right, instance2);
+
+		final Tuple rightTuple = new Tuple("1", new Hyperrectangle(60d, 61d, 1d, 2d), "abc".getBytes());
+		final Tuple leftTuple = new Tuple("2", BOX, "abc".getBytes());
+
+		final BBoxDBConnection connection1 = getReadRepairConnection(instance1);
+		final BBoxDBConnection connection2 = getReadRepairConnection(instance2);
+
+		new ReadRepair(TABLE, List.of(
+				getReadyFuture(connection1, region.getRegionId()), 
+				getReadyFuture(connection2, region.getRegionId(), leftTuple),
+				getReadyFuture(connection2, right.getRegionId(), rightTuple)))
+			.performReadRepair(List.of(rightTuple, leftTuple));
+
+		Mockito.verify(connection1.getBboxDBClient())
+			.insertTuple(Mockito.any(), Mockito.any(), Mockito.any(RoutingHeader.class));
+		Mockito.verify(connection1.getBboxDBClient())
+			.insertTuple(Mockito.eq(TABLE), Mockito.eq(leftTuple), Mockito.any(RoutingHeader.class));
+		Mockito.verify(connection2.getBboxDBClient(), Mockito.never())
+			.insertTuple(Mockito.any(), Mockito.any(), Mockito.any(RoutingHeader.class));
+	}
+
+	/**
 	 * Get a connection to the given instance
 	 */
 	private static BBoxDBConnection getReadRepairConnection(final BBoxDBInstance instance) {

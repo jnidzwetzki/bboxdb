@@ -153,7 +153,7 @@ public class ReadRepair {
 
 			// System is not responsible for the tuple
 			if(routingHeader.getHopCount() == 0) {
-				return;
+				continue;
 			}
 
 			// The region of the tuple was read from another server
