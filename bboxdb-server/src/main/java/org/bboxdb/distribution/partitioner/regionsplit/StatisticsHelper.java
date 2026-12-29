@@ -80,8 +80,9 @@ public class StatisticsHelper {
 			final OptionalDouble regionSize = statistics
 				.values()
 				.stream()
-				.mapToDouble(p -> p.get(ZookeeperNodeNames.NAME_STATISTICS_TOTAL_SIZE))
+				.map(p -> p.get(ZookeeperNodeNames.NAME_STATISTICS_TOTAL_SIZE))
 				.filter(Objects::nonNull)
+				.mapToDouble(Long::doubleValue)
 				.max();
 			
 			if(regionSize.isPresent()) {
@@ -91,7 +92,12 @@ public class StatisticsHelper {
 			
 			return regionSize;
 		} catch (Exception e) {
-			logger.error("Got an exception while reading statistics", e);
+			if(region.isPartOfTree()) {
+				logger.error("Got an exception while reading statistics", e);
+			} else {
+				logger.debug("Region {} is deleted, no statistics available", region.getIdentifier());
+			}
+			
 			return OptionalDouble.empty();
 		} 
 	}

@@ -207,8 +207,21 @@ public class RegionMergeHelper {
 
 			return spacePartitioner.getMergeCandidates(region);
 		} catch (BBoxDBException e) {
-			logger.error("Got exception while testing for merge", e);
+			logMergeTestException(region, e);
 			return new ArrayList<>();
+		}
+	}
+
+	/**
+	 * Log the exception of the merge test, a region can be deleted during the test
+	 * @param region
+	 * @param exception
+	 */
+	private static void logMergeTestException(final DistributionRegion region, final BBoxDBException exception) {
+		if(region.isPartOfTree()) {
+			logger.error("Got exception while testing for merge", exception);
+		} else {
+			logger.debug("Region {} is deleted, no merge is needed", region.getIdentifier());
 		}
 	}
 
@@ -224,7 +237,7 @@ public class RegionMergeHelper {
 			
 			return groupZookeeperAdapter.isMergingSupported(region);
 		} catch (BBoxDBException e) {
-			logger.error("Got exception while testing for merge", e);
+			logMergeTestException(region, e);
 			return false;
 		}	
 	}

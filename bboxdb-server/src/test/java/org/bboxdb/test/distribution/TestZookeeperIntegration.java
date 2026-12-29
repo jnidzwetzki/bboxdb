@@ -356,6 +356,29 @@ public class TestZookeeperIntegration extends BBoxDBTestEnvironment {
 	}
 
 	/**
+	 * The statistics of one system are incomplete, because they are written or deleted at the moment
+	 * @throws Exception
+	 */
+	@Test(timeout=60000)
+	public void testIncompleteStatistics() throws Exception {
+		
+		System.out.println("====> Executing testIncompleteStatistics()");
+		
+		final BBoxDBInstance system1 = new BBoxDBInstance("192.168.1.10:5050");
+		final BBoxDBInstance system2 = new BBoxDBInstance("192.168.1.11:5050");
+		final DistributionRegion region = getSpacePartitioner().getRootNode();
+		
+		distributionRegionAdapter.updateRegionStatistics(region, system1, 12, 999);
+		distributionRegionAdapter.updateRegionStatistics(region, system2, 33, 1234);
+		
+		zookeeperClient.deleteNodesRecursive(distributionRegionAdapter.getZookeeperPathForDistributionRegion(region)
+				+ "/" + ZookeeperNodeNames.NAME_STATISTICS + "/" + system2.getStringValue() 
+				+ "/" + ZookeeperNodeNames.NAME_STATISTICS_TOTAL_SIZE);
+		
+		Assert.assertEquals(12, StatisticsHelper.getAndUpdateStatistics(region).getAsDouble(), DELTA);
+	}
+
+	/**
 	 * The statistics update must not create the node of a deleted region again
 	 * @throws Exception
 	 */
