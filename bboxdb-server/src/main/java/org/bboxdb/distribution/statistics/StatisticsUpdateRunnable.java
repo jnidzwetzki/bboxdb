@@ -28,7 +28,6 @@ import org.bboxdb.distribution.partitioner.SpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
 import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.region.DistributionRegionHelper;
-import org.bboxdb.distribution.region.DistributionRegionIdMapper;
 import org.bboxdb.distribution.zookeeper.DistributionGroupAdapter;
 import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClient;
@@ -41,6 +40,7 @@ import org.bboxdb.storage.tuplestore.manager.TupleStoreManagerRegistry;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.google.common.annotations.VisibleForTesting;
 
 public class StatisticsUpdateRunnable extends ExceptionSafeRunnable {
 
@@ -128,17 +128,7 @@ public class StatisticsUpdateRunnable extends ExceptionSafeRunnable {
 		try {
 			final List<String> allDistributionGroups = groupAdapter.getDistributionGroups();
 			for(final String distributionGroup : allDistributionGroups) {
-				
-				final SpacePartitioner spacePartitioner = SpacePartitionerCache
-						.getInstance().getSpacePartitionerForGroupName(distributionGroup);
-				
-				final DistributionRegionIdMapper regionIdMapper = spacePartitioner.getDistributionRegionIdMapper();
-				
-				final Collection<Long> allIds = regionIdMapper.getRegionIdsForRegion(Hyperrectangle.FULL_SPACE);
-				
-				for(final long id : allIds) {
-					updateRegionStatistics(distributionGroup, id);
-				}
+				updateGroupStatistics(distributionGroup);
 			}
 
 		} catch (Exception e) {
@@ -148,6 +138,50 @@ public class StatisticsUpdateRunnable extends ExceptionSafeRunnable {
 			}
 			
 			logger.error("Got exception while updating statistics", e);
+		}
+	}
+
+	/**
+	 * Update the statistics of all local regions of the group
+	 * 
+	 * @param distributionGroup
+	 * @throws InterruptedException
+	 */
+	private void updateGroupStatistics(final String distributionGroup) throws InterruptedException {
+		try {
+			final SpacePartitioner spacePartitioner = SpacePartitionerCache
+					.getInstance().getSpacePartitionerForGroupName(distributionGroup);
+			
+			updateRegionStatistics(distributionGroup, spacePartitioner.getDistributionRegionIdMapper()
+					.getRegionIdsForRegion(Hyperrectangle.FULL_SPACE));
+		} catch (BBoxDBException e) {
+			logger.error("Got exception while updating statistics of group {}", distributionGroup, e);
+		}
+	}
+
+	/**
+	 * Update the statistics of the given regions. A failed update must not prevent the update 
+	 * of the other regions
+	 * 
+	 * @param distributionGroup
+	 * @param regionIds
+	 * @throws InterruptedException
+	 */
+	@VisibleForTesting
+	public void updateRegionStatistics(final String distributionGroup, final Collection<Long> regionIds) 
+			throws InterruptedException {
+		
+		for(final long id : regionIds) {
+			try {
+				updateRegionStatistics(distributionGroup, id);
+			} catch (BBoxDBException | ZookeeperException | StorageManagerException e) {
+				
+				if(Thread.currentThread().isInterrupted()) {
+					return;
+				}
+				
+				logger.error("Got exception while updating statistics of region {} / {}", distributionGroup, id, e);
+			}
 		}
 	}
 
@@ -170,6 +204,11 @@ public class StatisticsUpdateRunnable extends ExceptionSafeRunnable {
 
 		final DistributionRegion region = DistributionRegionHelper.getDistributionRegionForNamePrefix(
 				distributionRegion, regionId);
+		
+		if(region == null) {
+			logger.debug("Region {} / {} is deleted, skipping statistics", distributionGroup, regionId);
+			return;
+		}
 				
 		final long totalSize = TupleStoreUtil.getSizeOfDistributionGroupAndRegionId(storageRegistry, 
 				distributionGroup, regionId);
@@ -182,7 +221,14 @@ public class StatisticsUpdateRunnable extends ExceptionSafeRunnable {
 		logger.debug("Updating region statistics: {} / {}. Size in MB: {} / Tuples: {}", 
 				distributionGroup, regionId, totalSizeInMb, totalTuples);
 										
-		regionAdapter.updateRegionStatistics(region, ZookeeperClientFactory.getLocalInstanceName(), 
-				totalSizeInMb, totalTuples);
+		try {
+			regionAdapter.updateRegionStatistics(region, ZookeeperClientFactory.getLocalInstanceName(), 
+					totalSizeInMb, totalTuples);
+		} catch (ZookeeperException e) {
+			// The region is deleted in the meantime
+			if(region.isPartOfTree()) {
+				throw e;
+			}
+		}
 	}
 }

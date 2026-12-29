@@ -371,6 +371,25 @@ public final class DistributionRegion {
 	}
 
 	/**
+	 * Is the region still part of the region tree? The region is removed from its 
+	 * parent when it is deleted.
+	 * @return
+	 */
+	public boolean isPartOfTree() {
+		DistributionRegion region = this;
+		
+		while(! region.isRootElement()) {
+			if(! region.getChildNumberOfParent().isPresent()) {
+				return false;
+			}
+			
+			region = region.getParent();
+		}
+		
+		return true;
+	}
+
+	/**
 	 * Get the covering bounding box
 	 * @return
 	 */

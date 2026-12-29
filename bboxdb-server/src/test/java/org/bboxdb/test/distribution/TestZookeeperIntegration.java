@@ -20,9 +20,11 @@ package org.bboxdb.test.distribution;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
+import java.util.stream.Collectors;
 
 import org.apache.zookeeper.data.Stat;
 import org.bboxdb.commons.InputParseException;
@@ -39,6 +41,7 @@ import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
 import org.bboxdb.distribution.partitioner.regionsplit.RegionMergeHelper;
 import org.bboxdb.distribution.partitioner.regionsplit.StatisticsHelper;
 import org.bboxdb.distribution.region.DistributionRegion;
+import org.bboxdb.distribution.statistics.StatisticsUpdateRunnable;
 import org.bboxdb.distribution.zookeeper.DistributionGroupAdapter;
 import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
 import org.bboxdb.distribution.zookeeper.TupleStoreAdapter;
@@ -63,6 +66,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 public class TestZookeeperIntegration extends BBoxDBTestEnvironment {
 
@@ -373,6 +377,47 @@ public class TestZookeeperIntegration extends BBoxDBTestEnvironment {
 		
 		distributionRegionAdapter.updateRegionStatistics(child, system1, 12, 999);
 		Assert.assertFalse(zookeeperClient.exists(childPath));
+	}
+
+	/**
+	 * A deleted region must not prevent the update of the other regions
+	 * @throws Exception
+	 */
+	@Test(timeout=60000)
+	public void testStatisticsUpdateWithDeletedRegions() throws Exception {
+		
+		System.out.println("====> Executing testStatisticsUpdateWithDeletedRegions()");
+		
+		final DistributionRegion region = getSpacePartitioner().getRootNode();
+		final long deletedRegionId = region.getRegionId() + 1000;
+		
+		new StatisticsUpdateRunnable(Mockito.mock(TupleStoreManagerRegistry.class))
+			.updateRegionStatistics(TEST_GROUP, Arrays.asList(deletedRegionId, region.getRegionId()));
+		
+		Assert.assertEquals(Collections.singleton(ZookeeperClientFactory.getLocalInstanceName().getStringValue()), 
+				distributionRegionAdapter.getRegionStatistics(region).keySet().stream()
+				.map(BBoxDBInstance::getStringValue).collect(Collectors.toSet()));
+	}
+
+	/**
+	 * A removed region and its children are not part of the region tree
+	 */
+	@Test(timeout=60000)
+	public void testRegionIsPartOfTree() {
+		final DistributionRegion region = new DistributionRegion(TEST_GROUP, Hyperrectangle.FULL_SPACE);
+		final DistributionRegion child = new DistributionRegion(TEST_GROUP, region, Hyperrectangle.FULL_SPACE, 1);
+		final DistributionRegion grandchild = new DistributionRegion(TEST_GROUP, child, Hyperrectangle.FULL_SPACE, 2);
+		region.addChildren(0, child);
+		child.addChildren(0, grandchild);
+		
+		Assert.assertTrue(region.isPartOfTree());
+		Assert.assertTrue(grandchild.isPartOfTree());
+		
+		region.removeChildren(0);
+		
+		Assert.assertTrue(region.isPartOfTree());
+		Assert.assertFalse(child.isPartOfTree());
+		Assert.assertFalse(grandchild.isPartOfTree());
 	}
 
 	/**
