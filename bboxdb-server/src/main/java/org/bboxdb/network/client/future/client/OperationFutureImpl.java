@@ -168,7 +168,7 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 		final boolean allDone = futures.stream().allMatch(f -> f.isDone());
 
 		if(logger.isDebugEnabled()) {
-			if(networkOperationFuture != null) {
+			if(networkOperationFuture != null && networkOperationFuture.getConnection() != null) {
 				logger.debug("Got callback from {}", networkOperationFuture.getConnection().getConnectionName());
 			}
 			
@@ -464,10 +464,12 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 	@Override
 	public synchronized boolean handleError(final NetworkOperationFuture future) {
 
-		if (logger.isDebugEnabled()) {
+		// The connection is null, when the region of the future is not available
+		final BBoxDBConnection connection = future.getConnection();
+
+		if (logger.isDebugEnabled() && connection != null) {
 			logger.debug("Got failed future back [policy={}, seq={}, connection={}, state={}]", retryPolicy,
-					future.getRequestId(), future.getConnection().getConnectionName(),
-					future.getConnection().getConnectionState());
+					future.getRequestId(), connection.getConnectionName(), connection.getConnectionState());
 		}
 
 		// The callback is called with the executed future, which might be 
@@ -480,9 +482,9 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 			return true;
 		}
 
-		if (!future.getConnection().isConnected()) {
+		if (connection != null && !connection.isConnected()) {
 			logger.debug("Unable to retry future, because connection failed [connection={}, state={}]",
-					future.getConnection().getConnectionName(), future.getConnection().getConnectionState());
+					connection.getConnectionName(), connection.getConnectionState());
 			return false;
 		}
 

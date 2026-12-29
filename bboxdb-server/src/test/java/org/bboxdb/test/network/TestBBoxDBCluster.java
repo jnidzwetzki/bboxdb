@@ -19,6 +19,7 @@ package org.bboxdb.test.network;
 
 import org.bboxdb.test.BBoxDBTestEnvironment;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -27,6 +28,7 @@ import java.util.concurrent.ExecutionException;
 
 import org.bboxdb.BBoxDBMain;
 import org.bboxdb.commons.math.Hyperrectangle;
+import org.bboxdb.distribution.membership.BBoxDBInstance;
 import org.bboxdb.distribution.membership.MembershipConnectionService;
 import org.bboxdb.distribution.partitioner.DistributionRegionState;
 import org.bboxdb.distribution.partitioner.DynamicgridSpacePartitioner;
@@ -50,6 +52,7 @@ import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreConfiguration;
 import org.bboxdb.storage.util.EnvironmentHelper;
+import org.bboxdb.test.distribution.RedistributionTestHelper;
 import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.Before;
@@ -273,6 +276,33 @@ public class TestBBoxDBCluster extends BBoxDBTestEnvironment {
 		Assert.assertEquals(Set.of("1", "2", "3", "4"), getKeys(bboxdbClient.queryRectangleAndTime(table, grid, 0)));
 		Assert.assertEquals(Set.of("4"), getKeys(bboxdbClient.queryKey(table, "4")));
 
+		// Tuples outside of the grid can not be stored
+		final Hyperrectangle outside = new Hyperrectangle(200d, 201d, 10d, 11d);
+		waitForFailure(bboxdbClient.put(table, new Tuple("5", outside, "abc".getBytes())));
+		Assert.assertEquals(Set.of(), getKeys(bboxdbClient.queryRectangle(table, outside, new ArrayList<>())));
+
+		// One region is stored on a server that is not available, no incomplete results are returned
+		final DistributionRegion region = SpacePartitionerCache.getInstance()
+				.getSpacePartitionerForGroupName(group).getRootNode()
+				.getThisAndChildRegions(r -> ! r.getSystems().isEmpty() && r.getConveringBox().intersects(leftBox))
+				.get(0);
+		RedistributionTestHelper.moveRegion(region, new BBoxDBInstance("192.0.2.1:50505"));
+
+		final List<OperationFuture> futures = Arrays.asList(
+				bboxdbClient.put(table, new Tuple("1", leftBox, "abc".getBytes())),
+				bboxdbClient.delete(table, "1"),
+				bboxdbClient.queryRectangle(table, grid, new ArrayList<>()),
+				bboxdbClient.queryRectangleAndTime(table, grid, 0),
+				bboxdbClient.queryKey(table, "4"));
+
+		for(final OperationFuture future : futures) {
+			waitForFailure(future);
+		}
+
+		// The other regions are available
+		final Hyperrectangle otherBox = new Hyperrectangle(60d, 61d, 60d, 61d);
+		Assert.assertEquals(Set.of("4"), getKeys(bboxdbClient.queryRectangle(table, otherBox, new ArrayList<>())));
+
 		waitForSuccess(bboxdbClient.deleteDistributionGroup(group));
 		disconnect(bboxdbClient);
 	}
@@ -283,6 +313,15 @@ public class TestBBoxDBCluster extends BBoxDBTestEnvironment {
 	private static void waitForSuccess(final OperationFuture future) throws InterruptedException {
 		future.waitForCompletion();
 		Assert.assertFalse(future.getAllMessages(), future.isFailed());
+	}
+
+	/**
+	 * Wait for the operation, it has to fail
+	 */
+	private static void waitForFailure(final OperationFuture future) throws InterruptedException {
+		future.waitForCompletion();
+		Assert.assertTrue(future.isFailed());
+		Assert.assertTrue(future.getAllMessages(), future.getAllMessages().contains("No "));
 	}
 
 	/**

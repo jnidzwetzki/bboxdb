@@ -21,9 +21,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.membership.BBoxDBInstance;
@@ -35,6 +38,7 @@ import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.client.connection.BBoxDBConnection;
 import org.bboxdb.network.client.future.network.NetworkOperationFuture;
 import org.bboxdb.network.client.future.network.NetworkOperationFutureMultiImpl;
+import org.bboxdb.network.client.future.network.UnavailableRegionFuture;
 import org.bboxdb.network.routing.RoutingHeader;
 import org.bboxdb.network.routing.RoutingHop;
 import org.bboxdb.network.routing.RoutingHopHelper;
@@ -115,6 +119,8 @@ public abstract class AbtractClusterFutureBuilder {
 				logger.error("Got empty hop list by bbox {} read {}", boundingBox, clusterOperationType);
 			}
 
+			final List<NetworkOperationFuture> unavailableFutures = new ArrayList<>();
+
 			for(final DistributionRegion region : regions) {
 				final List<NetworkOperationFuture> futuresPerReplicate = new ArrayList<>();
 
@@ -139,6 +145,11 @@ public abstract class AbtractClusterFutureBuilder {
 					futuresPerReplicate.addAll(future.get());
 				}
 				
+				if(futuresPerReplicate.isEmpty()) {
+					unavailableFutures.add(getUnavailableFuture(region));
+					continue;
+				}
+				
 				// Only one future of the list needs to be successful
 				final NetworkOperationFutureMultiImpl future = new NetworkOperationFutureMultiImpl(
 						futuresPerReplicate);
@@ -146,7 +157,8 @@ public abstract class AbtractClusterFutureBuilder {
 				futures.add(future);
 			}
 
-			return futures;
+			// Don't return an incomplete result
+			return unavailableFutures.isEmpty() ? futures : unavailableFutures;
 		};
 		
 		return supplier;
@@ -154,7 +166,8 @@ public abstract class AbtractClusterFutureBuilder {
 
 	/**
 	 * Get the unreplicated supplier
-	 * All operations needs to be successful
+	 * All operations needs to be successful. When a needed region is not available, 
+	 * nothing is sent and the operation fails.
 	 * 
 	 * @return
 	 */
@@ -163,17 +176,28 @@ public abstract class AbtractClusterFutureBuilder {
 			
 			final List<NetworkOperationFuture> futures = new ArrayList<>();
 
-			final List<RoutingHop> hops = getHops();
+			final List<DistributionRegion> neededRegions = getNeededRegions();
 			
-			if(hops.isEmpty()) {
-				logger.error("Got empty hop list by bbox {} read {}", boundingBox, clusterOperationType);
+			if(neededRegions.isEmpty() && clusterOperationType == ClusterOperationType.WRITE_TO_NODES) {
+				return Arrays.asList(getFutureForUncoveredBox());
 			}
+
+			final Set<Long> availableRegions = new HashSet<>();
+			final List<RoutingHop> hops = getHops();
 
 			for(final RoutingHop hop : hops) {
 				final BBoxDBInstance instance = hop.getDistributedInstance();
 
 				final BBoxDBConnection connection
 					= membershipConnectionService.getConnectionForInstance(instance);
+
+				// Node is down
+				if(connection == null) {
+					logger.debug("Skipping connection for {}", instance.getInetSocketAddress());
+					continue;
+				}
+
+				availableRegions.addAll(hop.getDistributionRegions().keySet());
 
 				final RoutingHeader routingHeader = new RoutingHeader((short) 0, Arrays.asList(hop));
 
@@ -182,9 +206,51 @@ public abstract class AbtractClusterFutureBuilder {
 				futures.addAll(future.get());
 			}
 
-			return futures;
+			final List<NetworkOperationFuture> unavailableFutures = neededRegions.stream()
+					.filter(r -> ! availableRegions.contains(r.getRegionId()))
+					.map(r -> getUnavailableFuture(r))
+					.collect(Collectors.toList());
+
+			return unavailableFutures.isEmpty() ? futures : unavailableFutures;
 		};
 		return supplier;
+	}
+
+	/**
+	 * Get the regions that have to be accessed by the operation
+	 * @return
+	 */
+	private List<DistributionRegion> getNeededRegions() {
+		if(clusterOperationType == ClusterOperationType.WRITE_TO_NODES) {
+			return RoutingHopHelper.getRegionsForPredicate(distributionRegion, boundingBox, 
+					DistributionRegionHelper.PREDICATE_REGIONS_FOR_WRITE);
+		}
+		
+		return DistributionRegionHelper.getRegionsForRead(distributionRegion, boundingBox);
+	}
+
+	/**
+	 * Get the future for a region without an available server
+	 * @param region
+	 * @return
+	 */
+	private NetworkOperationFuture getUnavailableFuture(final DistributionRegion region) {
+		return new UnavailableRegionFuture("No server for region " + region.getIdentifier() 
+			+ " is available, systems: " + region.getSystems(), UnavailableRegionFuture.RETRIES);
+	}
+
+	/**
+	 * Get the future for a tuple that can not be stored in any region
+	 * @return
+	 */
+	private NetworkOperationFuture getFutureForUncoveredBox() {
+		final Hyperrectangle space = distributionRegion.getConveringBox();
+		
+		// The regions inside of the space could be changed at the moment
+		final int retries = space.intersects(boundingBox) ? UnavailableRegionFuture.RETRIES : 0;
+		
+		return new UnavailableRegionFuture("No region for " + boundingBox.toCompactString() 
+			+ " exists, the distribution group covers " + space.toCompactString(), retries);
 	}
 	
 	/**
