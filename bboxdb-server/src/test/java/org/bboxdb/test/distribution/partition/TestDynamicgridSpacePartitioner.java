@@ -22,6 +22,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 import org.bboxdb.commons.math.Hyperrectangle;
@@ -30,6 +31,7 @@ import org.bboxdb.distribution.allocator.ResourceAllocationException;
 import org.bboxdb.distribution.partitioner.DistributionRegionState;
 import org.bboxdb.distribution.partitioner.DynamicgridSpacePartitioner;
 import org.bboxdb.distribution.region.DistributionRegion;
+import org.bboxdb.distribution.region.DistributionRegionEvent;
 import org.bboxdb.distribution.region.DistributionRegionHelper;
 import org.bboxdb.distribution.region.DistributionRegionIdMapper;
 import org.bboxdb.distribution.zookeeper.DistributionGroupAdapter;
@@ -156,6 +158,25 @@ public class TestDynamicgridSpacePartitioner extends BBoxDBTestEnvironment {
 		final DistributionRegion regionToMerge3 = rootElement;
 		final List<List<DistributionRegion>> candidates3 = spacePartitioner.getMergeCandidates(regionToMerge3);
 		Assert.assertEquals(0, candidates3.size());
+	}
+
+	/**
+	 * When the callbacks are notified about a removed region, the region must not be part of the tree
+	 */
+	@Test(timeout=60_000)
+	public void testRemovedRegionIsNotPartOfTree() throws Exception {
+		final DynamicgridSpacePartitioner spacePartitioner = getSpacePartitioner();
+		final DistributionRegion region = spacePartitioner.getRootNode().getChildNumber(0).getChildNumber(0);
+		final CompletableFuture<Boolean> partOfTree = new CompletableFuture<>();
+
+		spacePartitioner.registerCallback((e, r) -> {
+			if(e == DistributionRegionEvent.REMOVED && r.equals(region)) {
+				partOfTree.complete(r.isPartOfTree());
+			}
+		});
+
+		ZookeeperClientFactory.getZookeeperClient().getDistributionRegionAdapter().deleteChild(region);
+		Assert.assertFalse(partOfTree.get());
 	}
 
 	/**

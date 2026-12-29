@@ -171,7 +171,7 @@ public class DistributionRegionSyncer implements Watcher {
 			return;
 		}
 		
-		region.removeChildren(regionNumber.get());
+		parentRegion.removeChildren(regionNumber.get());
 		notifyCallbacks(DistributionRegionEvent.REMOVED, region);
 		notifyCallbacks(DistributionRegionEvent.CHANGED, parentRegion);
 	}
