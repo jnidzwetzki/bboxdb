@@ -82,4 +82,45 @@ public class CompactorHelper {
 			throw e;
 		}
 	}
+
+	/**
+	 * Could the region receive the tuples of a split or a merge? 
+	 * 
+	 * @param tupleStoreName
+	 * @return
+	 * @throws StorageManagerException
+	 * @throws InterruptedException
+	 */
+	public static boolean isRedistributionActive(final TupleStoreName tupleStoreName) 
+			throws StorageManagerException, InterruptedException {
+		
+		if(! tupleStoreName.isDistributedTable()) {
+			return false;
+		}
+		
+		try {
+			final SpacePartitioner spacePartitioner = SpacePartitionerCache.getInstance()
+					.getSpacePartitionerForGroupName(tupleStoreName.getDistributionGroup());
+			
+			final DistributionRegion region = DistributionRegionHelper.getDistributionRegionForNamePrefix(
+					spacePartitioner.getRootNode(), tupleStoreName.getRegionId().getAsLong());
+			
+			// The state is unknown
+			if(region == null) {
+				return true;
+			}
+			
+			// The region is the destination of a merge
+			if(region.getState() != DistributionRegionState.ACTIVE 
+					&& region.getState() != DistributionRegionState.ACTIVE_FULL) {
+				return true;
+			}
+			
+			// The region is the destination of a split
+			return ! region.isRootElement() 
+					&& region.getParent().getState() != DistributionRegionState.SPLIT;
+		} catch (BBoxDBException e) {
+			throw new StorageManagerException(e);
+		}
+	}
 }

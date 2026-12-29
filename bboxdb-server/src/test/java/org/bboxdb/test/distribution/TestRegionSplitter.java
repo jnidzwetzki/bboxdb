@@ -27,6 +27,7 @@ import org.bboxdb.distribution.allocator.DummyResourceAllocator;
 import org.bboxdb.distribution.membership.BBoxDBInstance;
 import org.bboxdb.distribution.membership.MembershipConnectionService;
 import org.bboxdb.distribution.partitioner.DistributionRegionState;
+import org.bboxdb.distribution.partitioner.KDtreeSpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
 import org.bboxdb.distribution.partitioner.regionsplit.RegionSplitter;
@@ -45,11 +46,13 @@ import org.bboxdb.network.routing.DistributionRegionHandlingFlag;
 import org.bboxdb.network.routing.RoutingHeader;
 import org.bboxdb.network.routing.RoutingHop;
 import org.bboxdb.storage.StorageManagerException;
+import org.bboxdb.storage.entity.DeletedTuple;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreConfiguration;
 import org.bboxdb.storage.entity.TupleStoreName;
+import org.bboxdb.storage.sstable.compact.SSTableServiceRunnable;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManager;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManagerRegistry;
 import org.bboxdb.storage.util.EnvironmentHelper;
@@ -292,6 +295,61 @@ public class TestRegionSplitter extends BBoxDBTestEnvironment {
 			for(int i = -1; i <= TUPLES; i++) {
 				Assert.assertEquals("Tuple " + i, 1, manager.get(Integer.toString(i)).size());
 			}
+		} finally {
+			registry.shutdown();
+		}
+	}
+
+	/**
+	 * A tuple is deleted during a split and the new region is compacted, before the old version 
+	 * of the tuple is redistributed. The tuple has to be still deleted after the split.
+	 */
+	@Test(timeout=60000)
+	public void testDeleteAndCompactDuringSplit() throws Exception {
+		EnvironmentHelper.resetTestEnvironment();
+
+		final DistributionGroupConfiguration configuration = DistributionGroupConfigurationBuilder
+				.create(2)
+				.withReplicationFactor((short) 1)
+				.withPlacementStrategy(DummyResourceAllocator.class.getName(), "")
+				.build();
+
+		BBoxDBTestHelper.recreateDistributionGroup(null, testGroup, configuration, 2);
+
+		ZookeeperClientFactory.getZookeeperClient().getTupleStoreAdapter()
+			.writeTuplestoreConfiguration(table, new TupleStoreConfiguration());
+
+		final KDtreeSpacePartitioner spacePartitioner = (KDtreeSpacePartitioner) SpacePartitionerCache
+				.getInstance().getSpacePartitionerForGroupName(testGroup);
+		final DistributionRegion region = spacePartitioner.getRootNode();
+
+		spacePartitioner.splitNode(region, TUPLES / 2.0);
+		spacePartitioner.waitUntilNodeStateIs(region, DistributionRegionState.SPLITTING);
+
+		final TupleStoreManagerRegistry registry = new TupleStoreManagerRegistry();
+		registry.init();
+
+		try {
+			final TupleStoreManager manager = registry.createTableIfNotExist(
+					table.cloneWithDifferntRegionId(region.getChildNumber(0).getRegionId()), 
+					new TupleStoreConfiguration());
+			final SSTableServiceRunnable compactor = new SSTableServiceRunnable(registry.getAllStorages().get(0));
+
+			final Tuple tuple = RedistributionTestHelper.buildTuple(1);
+			manager.put(new DeletedTuple(tuple.getKey(), tuple.getVersionTimestamp() + 1));
+			manager.flush();
+			compactor.forceMajorCompact(manager);
+
+			// The redistribution of the old version
+			manager.put(tuple);
+			Assert.assertTrue(manager.get(tuple.getKey()).stream().allMatch(t -> t instanceof DeletedTuple));
+
+			// The deleted tuple is removed after the split
+			spacePartitioner.splitComplete(region, region.getDirectChildren());
+			spacePartitioner.waitUntilNodeStateIs(region, DistributionRegionState.SPLIT);
+			manager.flush();
+			compactor.forceMajorCompact(manager);
+			Assert.assertTrue(manager.get(tuple.getKey()).isEmpty());
 		} finally {
 			registry.shutdown();
 		}

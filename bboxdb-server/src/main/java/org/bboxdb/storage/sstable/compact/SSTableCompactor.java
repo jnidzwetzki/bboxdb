@@ -77,6 +77,12 @@ public class SSTableCompactor {
 	private final List<SSTableWriter> resultList = new ArrayList<>();
 
 	/**
+	 * Deleted tuples can only be removed when they are older than this version. Otherwise, 
+	 * an older version of the tuple could exist outside of the compacted sstables
+	 */
+	private long oldestRemainingVersion = Long.MAX_VALUE;
+
+	/**
 	 * Was the compactification successfully
 	 */
 	private boolean successfully = true;
@@ -163,10 +169,15 @@ public class SSTableCompactor {
 	 *  Deleted tuples can be removed in a major compactification
 	 *  only when no duplicate keys are allowed. Otherwise this is needed to
 	 *  invalidate tuples in the tuple history
+	 * @param tuple
 	 * @return
 	 */
-	private boolean skipDeletedTuplesToOutput() {
+	private boolean skipDeletedTupleToOutput(final Tuple tuple) {
 		if(! isMajorCompaction()) {
+			return false;
+		}
+
+		if(tuple.getVersionTimestamp() >= oldestRemainingVersion) {
 			return false;
 		}
 
@@ -184,7 +195,7 @@ public class SSTableCompactor {
 	 */
 	private void addTupleToWriter(final Tuple tuple) throws StorageManagerException {
 
-		if(tuple instanceof DeletedTuple && skipDeletedTuplesToOutput()) {
+		if(tuple instanceof DeletedTuple && skipDeletedTupleToOutput(tuple)) {
 			return;
 		}
 
@@ -311,6 +322,14 @@ public class SSTableCompactor {
 	 */
 	public void setMajorCompaction(boolean majorCompaction) {
 		this.majorCompaction = majorCompaction;
+	}
+
+	/**
+	 * Set the oldest version that could exist outside of the compacted sstables
+	 * @param oldestRemainingVersion
+	 */
+	public void setOldestRemainingVersion(final long oldestRemainingVersion) {
+		this.oldestRemainingVersion = oldestRemainingVersion;
 	}
 
 	/**

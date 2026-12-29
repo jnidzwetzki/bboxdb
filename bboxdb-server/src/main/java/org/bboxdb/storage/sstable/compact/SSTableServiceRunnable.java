@@ -39,6 +39,7 @@ import org.bboxdb.misc.BBoxDBConfiguration;
 import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.storage.StorageManagerException;
 import org.bboxdb.storage.entity.TupleStoreName;
+import org.bboxdb.storage.memtable.Memtable;
 import org.bboxdb.storage.sstable.SSTableWriter;
 import org.bboxdb.storage.sstable.reader.SSTableFacade;
 import org.bboxdb.storage.sstable.reader.SSTableKeyIndexReader;
@@ -267,6 +268,7 @@ public class SSTableServiceRunnable extends ExceptionSafeRunnable {
 		// Run the compact process
 		final SSTableCompactor ssTableCompactor = new SSTableCompactor(sstableManager, reader);
 		ssTableCompactor.setMajorCompaction(majorCompaction);
+		ssTableCompactor.setOldestRemainingVersion(getOldestRemainingVersion(sstableManager, facades));
 		ssTableCompactor.executeCompactation();
 		final List<SSTableWriter> newTables = ssTableCompactor.getResultList();
 
@@ -277,6 +279,34 @@ public class SSTableServiceRunnable extends ExceptionSafeRunnable {
 				mergeFactor);
 		
 		registerNewFacadeAndDeleteOldInstances(sstableManager, facades, newTables);		
+	}
+
+	/**
+	 * Get the oldest tuple version that could exist outside of the given facades
+	 * 
+	 * @param tupleStoreManager
+	 * @param facades
+	 * @return
+	 * @throws StorageManagerException
+	 * @throws InterruptedException
+	 */
+	private long getOldestRemainingVersion(final TupleStoreManager tupleStoreManager, 
+			final List<SSTableFacade> facades) throws StorageManagerException, InterruptedException {
+		
+		// Any old version could be received until the redistribution is done. This has to be checked 
+		// first, so the storages contain all tuples of a completed redistribution.
+		if(CompactorHelper.isRedistributionActive(tupleStoreManager.getTupleStoreName())) {
+			return Long.MIN_VALUE;
+		}
+		
+		// The storages are not written in the order of the tuple versions
+		return tupleStoreManager.getAllTupleStorages()
+				.stream()
+				.filter(s -> ! facades.contains(s))
+				.mapToLong(s -> s.getOldestTupleVersionTimestamp())
+				.filter(v -> v != Memtable.EMPTY_TIMESTAMP)
+				.min()
+				.orElse(Long.MAX_VALUE);
 	}
 
 	/**

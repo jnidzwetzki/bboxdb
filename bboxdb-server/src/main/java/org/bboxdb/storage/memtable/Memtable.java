@@ -88,6 +88,11 @@ public class Memtable implements BBoxDBService, ReadWriteTupleStore {
 	private long createdTimestamp;
 
 	/**
+	 * The timestamp of an empty memtable
+	 */
+	public static final long EMPTY_TIMESTAMP = -1;
+
+	/**
 	 * The oldest tuple
 	 */
 	private final AtomicLong oldestTupleTimestamp = new AtomicLong();
@@ -137,8 +142,8 @@ public class Memtable implements BBoxDBService, ReadWriteTupleStore {
 		this.spatialIndexBuilder = SpatialIndexBuilderFactory.getInstance();
 
 		this.createdTimestamp = System.currentTimeMillis();
-		this.oldestTupleTimestamp.set(-1);
-		this.newestTupleTimestamp.set(-1);
+		this.oldestTupleTimestamp.set(EMPTY_TIMESTAMP);
+		this.newestTupleTimestamp.set(EMPTY_TIMESTAMP);
 
 		this.usage = new AtomicInteger(0);
 		this.pendingDelete.set(false);
@@ -186,13 +191,13 @@ public class Memtable implements BBoxDBService, ReadWriteTupleStore {
 		freePos.incrementAndGet();
 		sizeInMemory.addAndGet(tuple.getSize());
 
-		if(oldestTupleTimestamp.get() == -1) {
+		if(oldestTupleTimestamp.get() == EMPTY_TIMESTAMP) {
 			oldestTupleTimestamp.set(tuple.getVersionTimestamp());
 		} else {
 			oldestTupleTimestamp.set(Math.min(oldestTupleTimestamp.get(), tuple.getVersionTimestamp()));
 		}
 
-		if(newestTupleTimestamp.get() == -1) {
+		if(newestTupleTimestamp.get() == EMPTY_TIMESTAMP) {
 			newestTupleTimestamp.set(tuple.getVersionTimestamp());
 		} else {
 			newestTupleTimestamp.set(Math.max(newestTupleTimestamp.get(), tuple.getVersionTimestamp()));

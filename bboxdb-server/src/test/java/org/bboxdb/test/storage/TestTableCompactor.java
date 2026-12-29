@@ -485,4 +485,38 @@ public class TestTableCompactor {
 	
 		ssTableCompactorRunnable.handleCompactException(tupleStorages);
 	}
+
+	/**
+	 * An older version of a deleted tuple is not part of the compacted sstables. The 
+	 * deleted tuple has to be kept, otherwise the old version would be visible again.
+	 */
+	@Test(timeout=60000)
+	public void testKeepDeletedTupleWithOlderVersion() throws StorageManagerException, 
+		RejectedException, BBoxDBException, InterruptedException {
+
+		storageRegistry.createTable(TEST_RELATION, new TupleStoreConfiguration());
+		final TupleStoreManager storageManager = storageRegistry.getTupleStoreManager(TEST_RELATION);
+		final SSTableServiceRunnable compactorRunnable 
+			= new SSTableServiceRunnable(storageRegistry.getAllStorages().get(0));
+
+		storageManager.put(new DeletedTuple("1", 10));
+		storageManager.put(new DeletedTuple("2", 4));
+		storageManager.flush();
+
+		// This version is only stored in the memtable
+		storageManager.put(new Tuple("1", Hyperrectangle.FULL_SPACE, "abc".getBytes(), 5));
+		compactorRunnable.forceMajorCompact(storageManager);
+
+		final List<Tuple> tuples = storageManager.get("1");
+		Assert.assertEquals(1, tuples.size());
+		Assert.assertTrue(tuples.get(0) instanceof DeletedTuple);
+
+		// All versions of this tuple are part of the compacted sstables
+		Assert.assertTrue(storageManager.get("2").isEmpty());
+
+		// Now, all versions of the tuple are compacted
+		storageManager.flush();
+		compactorRunnable.forceMajorCompact(storageManager);
+		Assert.assertTrue(storageManager.get("1").isEmpty());
+	}
 }
