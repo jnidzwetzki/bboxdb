@@ -17,8 +17,10 @@
  *******************************************************************************/
 package org.bboxdb.test.network;
 
+import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -27,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.commons.service.ServiceState;
 import org.bboxdb.distribution.allocator.DummyResourceAllocator;
+import org.bboxdb.distribution.membership.BBoxDBInstance;
 import org.bboxdb.distribution.partitioner.DistributionRegionState;
 import org.bboxdb.distribution.partitioner.KDtreeSpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
@@ -34,9 +37,12 @@ import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.network.client.BBoxDBClient;
 import org.bboxdb.network.client.connection.BBoxDBConnection;
+import org.bboxdb.network.client.connection.RoutingHeaderHelper;
 import org.bboxdb.network.client.future.client.OperationFuture;
 import org.bboxdb.network.client.future.network.NetworkOperationFuture;
 import org.bboxdb.network.packets.NetworkRequestPacket;
+import org.bboxdb.network.routing.DistributionRegionHandlingFlag;
+import org.bboxdb.network.routing.RoutingHeader;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.bboxdb.storage.entity.Tuple;
@@ -45,6 +51,7 @@ import org.bboxdb.storage.entity.TupleStoreName;
 import org.bboxdb.storage.util.EnvironmentHelper;
 import org.bboxdb.test.BBoxDBTestEnvironment;
 import org.bboxdb.test.BBoxDBTestHelper;
+import org.bboxdb.test.distribution.RedistributionTestHelper;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
@@ -126,6 +133,41 @@ public class TestClientRouting extends BBoxDBTestEnvironment {
 		testOperation(25, () -> client.queryVersionTime(TABLE, 1));
 		testOperation(12, () -> client.queryInsertedTime(TABLE, 1));
 		testOperation(12, () -> client.querySpatialJoin(List.of(TABLE, TABLE), BOX, new ArrayList<>()));
+	}
+
+	/**
+	 * The server is registered with a loopback address, but the connection uses the 
+	 * external address of the system
+	 */
+	@Test(timeout=60000)
+	public void testServerWithLoopbackAddress() throws Exception {
+		final BBoxDBInstance instance = new BBoxDBInstance("127.0.0.1:50599");
+		RedistributionTestHelper.moveRegion(region, instance);
+
+		final InetSocketAddress serverAddress 
+			= new BBoxDBConnection(instance.getInetSocketAddress()).getServerAddress();
+
+		final RoutingHeader routingHeader = RoutingHeaderHelper.getRoutingHeaderForLocalSystem(
+				TABLE, BOX, false, serverAddress, false, EnumSet.noneOf(DistributionRegionHandlingFlag.class));
+
+		Assert.assertEquals(instance, routingHeader.getRoutingHop().getDistributedInstance());
+		Assert.assertEquals(Set.of(region.getRegionId()), 
+				routingHeader.getRoutingHop().getDistributionRegions().keySet());
+
+		// Another server on the same system
+		final InetSocketAddress otherServer = new InetSocketAddress(serverAddress.getAddress(), 50598);
+		Assert.assertEquals(0, getHops(otherServer));
+
+		// A server on another system
+		Assert.assertEquals(0, getHops(new InetSocketAddress("192.0.2.1", 50599)));
+	}
+
+	/**
+	 * Get the number of hops for the given server
+	 */
+	private int getHops(final InetSocketAddress serverAddress) throws Exception {
+		return RoutingHeaderHelper.getRoutingHeaderForLocalSystem(TABLE, BOX, true, serverAddress, 
+				false, EnumSet.noneOf(DistributionRegionHandlingFlag.class)).getHopCount();
 	}
 
 	/**

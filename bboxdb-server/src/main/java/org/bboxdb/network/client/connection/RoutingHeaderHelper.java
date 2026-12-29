@@ -17,7 +17,10 @@
  *******************************************************************************/
 package org.bboxdb.network.client.connection;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -85,7 +88,7 @@ public class RoutingHeaderHelper {
 		
 		// Filter the local hop
 		final List<RoutingHop> connectionHop = hops.stream()
-				.filter(r -> r.getDistributedInstance().getInetSocketAddress().equals(serverAddress))
+				.filter(r -> isSameServer(r.getDistributedInstance().getInetSocketAddress(), serverAddress))
 				.collect(Collectors.toList());
 
 		if(! allowEmptyHop && connectionHop.isEmpty()) {
@@ -94,6 +97,45 @@ public class RoutingHeaderHelper {
 		}
 
 		return new RoutingHeader((short) 0, connectionHop);
+	}
+
+	/**
+	 * Belongs the address of the instance to the connected server? The connection replaces 
+	 * loopback addresses by an external address of this system. So, an instance that is 
+	 * registered with a loopback address has a different address than the connection.
+	 * 
+	 * @param instanceAddress
+	 * @param serverAddress
+	 * @return
+	 */
+	private static boolean isSameServer(final InetSocketAddress instanceAddress, 
+			final InetSocketAddress serverAddress) {
+		
+		if(instanceAddress.equals(serverAddress)) {
+			return true;
+		}
+		
+		if(instanceAddress.isUnresolved() || serverAddress.isUnresolved()) {
+			return false;
+		}
+		
+		return instanceAddress.getPort() == serverAddress.getPort() 
+				&& instanceAddress.getAddress().isLoopbackAddress()
+				&& isLocalAddress(serverAddress.getAddress());
+	}
+
+	/**
+	 * Is the address assigned to a network interface of this system?
+	 * @param address
+	 * @return
+	 */
+	private static boolean isLocalAddress(final InetAddress address) {
+		try {
+			return NetworkInterface.getByInetAddress(address) != null;
+		} catch (SocketException e) {
+			logger.error("Unable to determine the network interface of " + address, e);
+			return false;
+		}
 	}
 
 	/**
