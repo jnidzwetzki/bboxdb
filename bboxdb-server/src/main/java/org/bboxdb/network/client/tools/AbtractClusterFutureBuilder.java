@@ -108,8 +108,8 @@ public abstract class AbtractClusterFutureBuilder {
 			
 			final List<NetworkOperationFuture> futures = new ArrayList<>();
 
-			final List<DistributionRegion> regions = RoutingHopHelper.getRegionsForPredicate(
-					distributionRegion, boundingBox, DistributionRegionHelper.PREDICATE_REGIONS_FOR_READ);
+			final List<DistributionRegion> regions = DistributionRegionHelper.getRegionsForRead(
+					distributionRegion, boundingBox);
 						
 			if(regions.isEmpty()) {
 				logger.error("Got empty hop list by bbox {} read {}", boundingBox, clusterOperationType);

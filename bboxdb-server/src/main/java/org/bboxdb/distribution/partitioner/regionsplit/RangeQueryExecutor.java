@@ -42,7 +42,6 @@ import org.bboxdb.network.client.future.client.TupleListFuture;
 import org.bboxdb.network.routing.DistributionRegionHandlingFlag;
 import org.bboxdb.network.routing.RoutingHeader;
 import org.bboxdb.network.routing.RoutingHop;
-import org.bboxdb.network.routing.RoutingHopHelper;
 import org.bboxdb.network.server.query.QueryHelper;
 import org.bboxdb.storage.StorageManagerException;
 import org.bboxdb.storage.entity.Tuple;
@@ -124,8 +123,8 @@ public class RangeQueryExecutor {
 		final SpacePartitioner partitioner 
 			= SpacePartitionerCache.getInstance().getSpacePartitionerForGroupName(distributionGroup);
 		
-		final List<DistributionRegion> regions = RoutingHopHelper.getRegionsForPredicate(
-				partitioner.getRootNode(), range, DistributionRegionHelper.PREDICATE_REGIONS_FOR_READ);
+		final List<DistributionRegion> regions = DistributionRegionHelper.getRegionsForRead(
+				partitioner.getRootNode(), range);
 				
 		for(final DistributionRegion region : regions) {
 			perfomReadOnRegion(region, false);

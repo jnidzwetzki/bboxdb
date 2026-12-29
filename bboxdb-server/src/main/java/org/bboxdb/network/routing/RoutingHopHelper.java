@@ -57,14 +57,13 @@ public class RoutingHopHelper {
 
 		final List<BBoxDBInstance> instances = MembershipConnectionService.getInstance().getAllInstances();
 
-		final Map<Predicate<DistributionRegionState>, EnumSet<DistributionRegionHandlingFlag>> predicateMap = new HashMap<>();
-		
 		final EnumSet<DistributionRegionHandlingFlag> readOptions = EnumSet.noneOf(DistributionRegionHandlingFlag.class);
 		readOptions.addAll(extraOptions);
 
-		predicateMap.put(DistributionRegionHelper.PREDICATE_REGIONS_FOR_READ, readOptions);
+		final Map<List<DistributionRegion>, EnumSet<DistributionRegionHandlingFlag>> routingList = new HashMap<>();
+		routingList.put(DistributionRegionHelper.getRegionsForRead(rootRegion, boundingBox), readOptions);
 		
-		return getHopListForPredicateAndBox(rootRegion, boundingBox, instances, predicateMap);
+		return removeUnavailableHops(instances, getHopListForRegion(routingList));
 	}
 
 	/**

@@ -362,4 +362,55 @@ public class TestRoutingHeader {
 				readOptions);
 		Assert.assertEquals(2, read5.size());
 	}
+
+	/**
+	 * Only regions that contain all tuples of their space are read. The new regions of a split 
+	 * and the destination of a merge are filled by the redistribution.
+	 */
+	@Test(timeout=60000)
+	public void testRegionsForRead() {
+		final Hyperrectangle space = new Hyperrectangle(0d, 4d);
+		final DistributionRegion region = new DistributionRegion("group", 
+				DistributionRegion.ROOT_NODE_ROOT_POINTER, space, 0);
+		final DistributionRegion child1 = new DistributionRegion("group", region, new Hyperrectangle(0d, 2d), 1);
+		final DistributionRegion child2 = new DistributionRegion("group", region, new Hyperrectangle(3d, 4d), 2);
+		region.addChildren(0, child1);
+		region.addChildren(1, child2);
+
+		final List<DistributionRegion> parent = Arrays.asList(region);
+		final List<DistributionRegion> children = Arrays.asList(child1, child2);
+
+		// Split
+		assertRegionsForRead(region, DistributionRegionState.ACTIVE_FULL, DistributionRegionState.CREATING, parent);
+		assertRegionsForRead(region, DistributionRegionState.ACTIVE_FULL, DistributionRegionState.ACTIVE, parent);
+		assertRegionsForRead(region, DistributionRegionState.SPLITTING, DistributionRegionState.ACTIVE, parent);
+		assertRegionsForRead(region, DistributionRegionState.SPLIT, DistributionRegionState.ACTIVE, children);
+
+		// Merge
+		assertRegionsForRead(region, DistributionRegionState.SPLIT_MERGING, DistributionRegionState.ACTIVE, children);
+		assertRegionsForRead(region, DistributionRegionState.MERGING_PARENT, DistributionRegionState.ACTIVE, children);
+		assertRegionsForRead(region, DistributionRegionState.MERGING_PARENT, DistributionRegionState.MERGING_CHILDREN, children);
+		assertRegionsForRead(region, DistributionRegionState.ACTIVE, DistributionRegionState.MERGING_CHILDREN, parent);
+
+		// Only one region is covered
+		region.setState(DistributionRegionState.SPLIT);
+		Assert.assertEquals(Arrays.asList(child1), 
+				DistributionRegionHelper.getRegionsForRead(region, new Hyperrectangle(1d, 1.5d)));
+	}
+
+	/**
+	 * Set the states and check which regions are read
+	 */
+	private void assertRegionsForRead(final DistributionRegion region, final DistributionRegionState parentState, 
+			final DistributionRegionState childState, final List<DistributionRegion> expectedRegions) {
+
+		region.setState(parentState);
+		region.getDirectChildren().forEach(c -> c.setState(childState));
+
+		Assert.assertEquals(expectedRegions, 
+				DistributionRegionHelper.getRegionsForRead(region, Hyperrectangle.FULL_SPACE));
+
+		region.getThisAndChildRegions().forEach(r -> Assert.assertEquals(
+				expectedRegions.contains(r), DistributionRegionHelper.isRegionComplete(r)));
+	}
 }

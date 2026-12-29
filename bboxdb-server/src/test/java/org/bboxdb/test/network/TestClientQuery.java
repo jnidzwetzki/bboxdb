@@ -21,10 +21,13 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.membership.BBoxDBInstance;
+import org.bboxdb.distribution.partitioner.DistributionRegionState;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
+import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.packets.response.MultipleTupleEndResponse;
@@ -75,6 +78,11 @@ public class TestClientQuery extends BBoxDBTestEnvironment {
 	 */
 	private ClientConnectionHandler connectionHandler;
 
+	/**
+	 * The root region of the test group
+	 */
+	private DistributionRegion rootRegion;
+
 	@Before
 	public void before() throws Exception {
 		EnvironmentHelper.resetTestEnvironment();
@@ -91,7 +99,12 @@ public class TestClientQuery extends BBoxDBTestEnvironment {
 		connectionHandler = Mockito.mock(ClientConnectionHandler.class);
 		Mockito.when(connectionHandler.getStorageRegistry()).thenReturn(registry);
 
-		registerLocalRegion();
+		rootRegion = SpacePartitionerCache.getInstance()
+				.getSpacePartitionerForGroupName(TEST_GROUP).getRootNode();
+		
+		// Late events would remove the local region
+		BBoxDBTestHelper.processZookeeperEvents(new CountDownLatch(0)).await();
+		registerLocalRegion(0);
 
 		registry.createTableIfNotExist(TABLE.cloneWithDifferntRegionId(0), new TupleStoreConfiguration())
 			.put(new Tuple("key", new Hyperrectangle(1d, 1d, 1d, 1d), "value".getBytes()));
@@ -125,26 +138,71 @@ public class TestClientQuery extends BBoxDBTestEnvironment {
 	 */
 	@Test(timeout=60000)
 	public void testOnlyRequestedRegionsAreRead() throws Exception {
-		SpacePartitionerCache.getInstance()
-			.getSpacePartitionerForGroupName(TEST_GROUP)
-			.getDistributionRegionIdMapper()
-			.addMapping(1, Hyperrectangle.FULL_SPACE);
+		createChildRegions();
+		rootRegion.setState(DistributionRegionState.SPLIT);
 
-		final TupleStoreManager manager = registry.createTableIfNotExist(
-				TABLE.cloneWithDifferntRegionId(1), new TupleStoreConfiguration());
-		manager.put(new Tuple("key2", new Hyperrectangle(1d, 1d, 1d, 1d), "value".getBytes()));
-		manager.put(new Tuple("key3", new Hyperrectangle(1d, 1d, 1d, 1d), "value".getBytes()));
+		Assert.assertEquals(1, getNumberOfTuples(getStreamQuery(1)));
+		Assert.assertEquals(2, getNumberOfTuples(getStreamQuery(2)));
+		Assert.assertEquals(3, getNumberOfTuples(getStreamQuery(1, 2)));
 
-		Assert.assertEquals(1, getNumberOfTuples(getStreamQuery(0)));
-		Assert.assertEquals(2, getNumberOfTuples(getStreamQuery(1)));
-		Assert.assertEquals(3, getNumberOfTuples(getStreamQuery(0, 1)));
-
-		Assert.assertEquals(1, getNumberOfTuples(getKeyQuery(0)));
-		Assert.assertEquals(0, getNumberOfTuples(getKeyQuery(1)));
+		Assert.assertEquals(1, getNumberOfTuples(getKeyQuery(1)));
+		Assert.assertEquals(0, getNumberOfTuples(getKeyQuery(2)));
 
 		// All regions are read when the package is not routed
-		Assert.assertEquals(3, getNumberOfTuples(new StreamClientQuery(m -> new FullTablescanOperator(m.get(0)), 
+		Assert.assertEquals(4, getNumberOfTuples(new StreamClientQuery(m -> new FullTablescanOperator(m.get(0)), 
 				false, (short) 0, connectionHandler, (short) 1, Arrays.asList(TABLE), new RoutingHeader(false))));
+	}
+
+	/**
+	 * A region is filled by a split or a merge. The query has to fail, 
+	 * instead of returning an incomplete result.
+	 */
+	@Test(timeout=60000)
+	public void testIncompleteRegionsAreNotRead() throws Exception {
+		createChildRegions();
+
+		// The children are filled by the split
+		rootRegion.setState(DistributionRegionState.SPLITTING);
+		Assert.assertEquals(1, getNumberOfTuples(getStreamQuery(0)));
+		Assert.assertEquals(1, getNumberOfTuples(getKeyQuery(0)));
+		assertQueriesFail(1);
+		assertQueriesFail(2);
+
+		// The parent is filled by the merge
+		rootRegion.setState(DistributionRegionState.MERGING_PARENT);
+		rootRegion.getDirectChildren().forEach(c -> c.setState(DistributionRegionState.MERGING_CHILDREN));
+		Assert.assertEquals(3, getNumberOfTuples(getStreamQuery(1, 2)));
+		Assert.assertEquals(1, getNumberOfTuples(getKeyQuery(1, 2)));
+		assertQueriesFail(0);
+	}
+
+	/**
+	 * Both queries on the region have to fail
+	 */
+	private void assertQueriesFail(final long region) {
+		Assert.assertThrows(BBoxDBException.class, () -> getNumberOfTuples(getStreamQuery(region)));
+		Assert.assertThrows(BBoxDBException.class, () -> getNumberOfTuples(getKeyQuery(region)));
+	}
+
+	/**
+	 * Create the child regions 1 (one tuple) and 2 (two tuples)
+	 */
+	private void createChildRegions() throws Exception {
+		for(int regionId = 1; regionId <= 2; regionId++) {
+			final DistributionRegion child = new DistributionRegion(TEST_GROUP, rootRegion, 
+					rootRegion.getConveringBox(), regionId);
+			child.setState(DistributionRegionState.ACTIVE);
+			rootRegion.addChildren(regionId, child);
+			registerLocalRegion(regionId);
+
+			final TupleStoreManager manager = registry.createTableIfNotExist(
+					TABLE.cloneWithDifferntRegionId(regionId), new TupleStoreConfiguration());
+
+			for(int i = 0; i < regionId; i++) {
+				final String key = regionId == 1 ? "key" : "key" + (i + 2);
+				manager.put(new Tuple(key, new Hyperrectangle(1d, 1d, 1d, 1d), "value".getBytes()));
+			}
+		}
 	}
 
 	/**
@@ -205,13 +263,13 @@ public class TestClientQuery extends BBoxDBTestEnvironment {
 	}
 
 	/**
-	 * Store the region 0 on this node
+	 * Store the region on this node
 	 */
-	private static void registerLocalRegion() throws Exception {
+	private static void registerLocalRegion(final long regionId) throws Exception {
 		SpacePartitionerCache.getInstance()
 			.getSpacePartitionerForGroupName(TEST_GROUP)
 			.getDistributionRegionIdMapper()
-			.addMapping(0, Hyperrectangle.FULL_SPACE);
+			.addMapping(regionId, Hyperrectangle.FULL_SPACE);
 	}
 
 	/**

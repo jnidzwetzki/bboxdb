@@ -23,6 +23,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import org.bboxdb.distribution.partitioner.SpacePartitioner;
+import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
+import org.bboxdb.distribution.region.DistributionRegion;
+import org.bboxdb.distribution.region.DistributionRegionHelper;
 import org.bboxdb.distribution.zookeeper.TupleStoreAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.distribution.zookeeper.ZookeeperException;
@@ -100,7 +104,7 @@ public class QueryHelper {
 	public static List<TupleStoreName> getRequestedTables(final RoutingHeader routingHeader, 
 			final List<TupleStoreName> localTables) throws BBoxDBException {
 		
-		if(! routingHeader.isRoutedPackage() || routingHeader.getHopCount() == 0) {
+		if(! isRoutedQuery(routingHeader)) {
 			return localTables;
 		}
 		
@@ -117,6 +121,38 @@ public class QueryHelper {
 		return localTables.stream()
 				.filter(t -> requestedRegions.contains(t.getRegionId().getAsLong()))
 				.collect(Collectors.toList());
+	}
+
+	/**
+	 * Has the client requested certain regions?
+	 * @param routingHeader
+	 * @return
+	 */
+	public static boolean isRoutedQuery(final RoutingHeader routingHeader) {
+		return routingHeader.isRoutedPackage() && routingHeader.getHopCount() > 0;
+	}
+
+	/**
+	 * Check that the region of the table contains all tuples of its space. The region could 
+	 * be split and created again by a merge, since the client has determined the routing.
+	 * 
+	 * @param tupleStoreName
+	 * @throws BBoxDBException
+	 * @throws InterruptedException
+	 */
+	public static void checkRegionIsComplete(final TupleStoreName tupleStoreName) 
+			throws BBoxDBException, InterruptedException {
+		
+		final SpacePartitioner spacePartitioner = SpacePartitionerCache.getInstance()
+				.getSpacePartitionerForGroupName(tupleStoreName.getDistributionGroup());
+		
+		final DistributionRegion region = DistributionRegionHelper.getDistributionRegionForNamePrefix(
+				spacePartitioner.getRootNode(), tupleStoreName.getRegionId().getAsLong());
+		
+		if(region == null || ! DistributionRegionHelper.isRegionComplete(region)) {
+			throw new BBoxDBException("The region of table " + tupleStoreName.getFullname() 
+					+ " does not contain all data");
+		}
 	}
 
 	/**

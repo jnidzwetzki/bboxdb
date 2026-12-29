@@ -64,6 +64,60 @@ public class DistributionRegionHelper {
 		= (s) -> (STATES_READ.contains(s));
 
 	/**
+	 * The states of regions that contain all tuples of their space. The destination of a merge 
+	 * is incomplete until the merge is done, the source regions have to be read in the meantime.
+	 */
+	public final static Collection<DistributionRegionState> STATES_COMPLETE = Arrays.asList(
+			DistributionRegionState.ACTIVE,
+			DistributionRegionState.ACTIVE_FULL,
+			DistributionRegionState.SPLITTING,
+			DistributionRegionState.MERGING_CHILDREN);
+
+	/**
+	 * Does the region contain all tuples of its space? The new regions of a split are 
+	 * incomplete until the split is done, the parent has to be read in the meantime.
+	 * 
+	 * @param region
+	 * @return
+	 */
+	public static boolean isRegionComplete(final DistributionRegion region) {
+		return STATES_COMPLETE.contains(region.getState()) 
+				&& (region.isRootElement() || ! STATES_COMPLETE.contains(region.getParent().getState()));
+	}
+
+	/**
+	 * Get the regions that have to be read for the bounding box. These are the topmost regions 
+	 * that contain all tuples of their space.
+	 * 
+	 * @param region
+	 * @param boundingBox
+	 * @return
+	 */
+	public static List<DistributionRegion> getRegionsForRead(final DistributionRegion region, 
+			final Hyperrectangle boundingBox) {
+		
+		while(true) {
+			final List<DistributionRegion> result = new ArrayList<>();
+			final DistributionRegionState state = region.getState();
+			
+			if(STATES_COMPLETE.contains(state)) {
+				if(region.getConveringBox().intersects(boundingBox)) {
+					result.add(region);
+				}
+				
+				return result;
+			}
+			
+			region.getDirectChildren().forEach(c -> result.addAll(getRegionsForRead(c, boundingBox)));
+			
+			// The children could be already removed when the state was changed in the meantime
+			if(region.getState() == state) {
+				return result;
+			}
+		}
+	}
+
+	/**
 	 * The states for write operations
 	 */
 	public final static Collection<DistributionRegionState> STATES_WRITE = Arrays.asList(

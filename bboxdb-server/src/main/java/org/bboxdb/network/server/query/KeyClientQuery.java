@@ -142,6 +142,10 @@ public final class KeyClientQuery implements ClientQuery {
 					localTables);
 
 			for(final TupleStoreName tupleStoreName : localTables) {
+				if(QueryHelper.isRoutedQuery(routingHeader)) {
+					QueryHelper.checkRegionIsComplete(tupleStoreName);
+				}
+
 				final TupleStoreManager storageManager = storageRegistry
 						.getTupleStoreManager(tupleStoreName);
 

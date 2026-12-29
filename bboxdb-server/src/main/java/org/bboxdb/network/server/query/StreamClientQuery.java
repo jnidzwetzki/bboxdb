@@ -100,6 +100,11 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 	private final List<TupleStoreName> requestTables;
 
 	/**
+	 * Has the client requested certain regions?
+	 */
+	private final boolean routedQuery;
+
+	/**
 	 * The Logger
 	 */
 	private final static Logger logger = LoggerFactory.getLogger(StreamClientQuery.class);
@@ -115,6 +120,7 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 		this.clientConnectionHandler = clientConnectionHandler;
 		this.querySequence = querySequence;
 		this.requestTables = requestTables;
+		this.routedQuery = QueryHelper.isRoutedQuery(routingHeader);
 		this.localTables = new HashMap<TupleStoreName, List<TupleStoreName>>();
 
 		determineLocalTables(requestTables, routingHeader);
@@ -248,6 +254,10 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 
 			for(final TupleStoreName tupleStoreName : requestTables) {
 				final TupleStoreName sstableName = localTables.get(tupleStoreName).remove(0);
+
+				if(routedQuery) {
+					QueryHelper.checkRegionIsComplete(sstableName);
+				}
 
 				final TupleStoreManager storageManager
 					= QueryHelper.getTupleStoreManager(storageRegistry, sstableName);
