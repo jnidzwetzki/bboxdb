@@ -322,7 +322,7 @@ public class DynamicgridSpacePartitioner extends AbstractGridSpacePartitioner {
 				nodeBox = boundingBoxToSplit;
 				boundingBoxToSplit = null;
 			} else {
-				nodeBox = boundingBoxToSplit.splitAndGetRight(splitPos, dimension, false);
+				nodeBox = boundingBoxToSplit.splitAndGetLeft(splitPos, dimension, false);
 				boundingBoxToSplit = boundingBoxToSplit.splitAndGetRight(splitPos, dimension, true);
 			}
 						

@@ -22,6 +22,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.allocator.DummyResourceAllocator;
@@ -105,6 +106,27 @@ public class TestDynamicgridSpacePartitioner extends BBoxDBTestEnvironment {
 				.count();
 
 		Assert.assertEquals(12, regions);
+	}
+
+	/**
+	 * Each point has to be stored in exactly one region, also on the borders of the cells
+	 */
+	@Test(timeout=60000)
+	public void testGridCoversSpace() throws ZookeeperException, ZookeeperNotFoundException, BBoxDBException {
+		final List<Hyperrectangle> cells = getSpacePartitioner().getRootNode()
+				.getThisAndChildRegions()
+				.stream()
+				.filter(r -> DistributionRegionHelper.PREDICATE_REGIONS_FOR_WRITE.test(r.getState()))
+				.map(r -> r.getConveringBox())
+				.collect(Collectors.toList());
+
+		for(double x = 0; x <= 5; x += 0.25) {
+			for(double y = 0; y <= 6; y += 0.25) {
+				final Hyperrectangle point = new Hyperrectangle(x, x, y, y);
+				final long regions = cells.stream().filter(c -> c.intersects(point)).count();
+				Assert.assertEquals("Regions of " + point, 1, regions);
+			}
+		}
 	}
 
 	/**
