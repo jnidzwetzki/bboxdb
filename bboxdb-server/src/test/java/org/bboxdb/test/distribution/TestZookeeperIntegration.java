@@ -27,6 +27,7 @@ import java.util.OptionalDouble;
 import org.apache.zookeeper.data.Stat;
 import org.bboxdb.commons.InputParseException;
 import org.bboxdb.distribution.DistributionGroupConfigurationCache;
+import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.allocator.DummyResourceAllocator;
 import org.bboxdb.distribution.allocator.ResourceAllocationException;
 import org.bboxdb.distribution.membership.BBoxDBInstance;
@@ -348,6 +349,30 @@ public class TestZookeeperIntegration extends BBoxDBTestEnvironment {
 		Assert.assertEquals(1234, statistics3.get(system2).get(ZookeeperNodeNames.NAME_STATISTICS_TOTAL_TUPLES).longValue());
 		final OptionalDouble size3 = StatisticsHelper.getAndUpdateStatistics(region);
 		Assert.assertEquals(33, size3.getAsDouble(), DELTA);
+	}
+
+	/**
+	 * The statistics update must not create the node of a deleted region again
+	 * @throws Exception
+	 */
+	@Test(timeout=60000)
+	public void testStatisticsOfDeletedRegion() throws Exception {
+		
+		System.out.println("====> Executing testStatisticsOfDeletedRegion()");
+		
+		final BBoxDBInstance system1 = new BBoxDBInstance("192.168.1.10:5050");
+		
+		// These regions are not changed by ZooKeeper events and the node of the child does not exist
+		final DistributionRegion region = new DistributionRegion(TEST_GROUP, Hyperrectangle.FULL_SPACE);
+		final DistributionRegion child = new DistributionRegion(TEST_GROUP, region, Hyperrectangle.FULL_SPACE, 1);
+		region.addChildren(0, child);
+		
+		final String childPath = distributionRegionAdapter.getZookeeperPathForDistributionRegion(child);
+		Assert.assertTrue(zookeeperClient.exists(distributionRegionAdapter.getZookeeperPathForDistributionRegion(region)));
+		Assert.assertFalse(zookeeperClient.exists(childPath));
+		
+		distributionRegionAdapter.updateRegionStatistics(child, system1, 12, 999);
+		Assert.assertFalse(zookeeperClient.exists(childPath));
 	}
 
 	/**

@@ -545,6 +545,40 @@ public final class ZookeeperClient implements BBoxDBService, AcquirableResource 
 	}
 
 	/**
+	 * Create the persistent node or update the data of the existing node. In contrast to
+	 * replacePersistentNode, missing parent nodes are not created.
+	 *
+	 * @param path
+	 * @param bytes
+	 * @throws ZookeeperException
+	 * @throws ZookeeperNotFoundException when the parent node does not exist
+	 */
+	public void createOrUpdatePersistentNode(final String path, final byte[] bytes) 
+			throws ZookeeperException, ZookeeperNotFoundException {
+		
+		try {
+			try {
+				zookeeper.create(path, bytes, ZooDefs.Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
+			} catch (KeeperException e) {
+				if (e.code() != Code.NODEEXISTS) {
+					throw e;
+				}
+
+				zookeeper.setData(path, bytes, -1);
+			}
+		} catch (KeeperException e) {
+			if (e.code() == Code.NONODE) {
+				throw new ZookeeperNotFoundException("The path does not exist: " + path, e);
+			}
+
+			throw new ZookeeperException(e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new ZookeeperException(e);
+		}
+	}
+
+	/**
 	 * Create a new persistent sequential node
 	 *
 	 * @param path

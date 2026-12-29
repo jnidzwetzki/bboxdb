@@ -566,7 +566,8 @@ public class DistributionRegionAdapter {
 	
 
 	/**
-	 * Update the region statistics
+	 * Update the region statistics. Nothing is written when the region is already deleted. 
+	 * The node of the region must not be created again, otherwise the parent can't be split.
 	 * @param region
 	 * @param system
 	 * @param size
@@ -583,16 +584,20 @@ public class DistributionRegionAdapter {
 		
 		logger.debug("Update region statistics for {} / {}", region.getDistributionGroupName(), system);
 	
-		final String path = getZookeeperPathForDistributionRegion(region) 
-				+ "/" + ZookeeperNodeNames.NAME_STATISTICS + "/" + system.getStringValue();
-		
-		zookeeperClient.createDirectoryStructureRecursive(path);
-		
+		final String statisticsPath = getZookeeperPathForDistributionRegion(region) 
+				+ "/" + ZookeeperNodeNames.NAME_STATISTICS;
+		final String path = statisticsPath + "/" + system.getStringValue();
 		final String sizePath = path + "/" + ZookeeperNodeNames.NAME_STATISTICS_TOTAL_SIZE;
-		zookeeperClient.replacePersistentNode(sizePath, Long.toString(size).getBytes(StandardCharsets.UTF_8));
-		
 		final String tuplePath = path + "/" + ZookeeperNodeNames.NAME_STATISTICS_TOTAL_TUPLES;
-		zookeeperClient.replacePersistentNode(tuplePath, Long.toString(tuple).getBytes(StandardCharsets.UTF_8));
+		
+		try {
+			zookeeperClient.createOrUpdatePersistentNode(statisticsPath, new byte[0]);
+			zookeeperClient.createOrUpdatePersistentNode(path, new byte[0]);
+			zookeeperClient.createOrUpdatePersistentNode(sizePath, Long.toString(size).getBytes(StandardCharsets.UTF_8));
+			zookeeperClient.createOrUpdatePersistentNode(tuplePath, Long.toString(tuple).getBytes(StandardCharsets.UTF_8));
+		} catch (ZookeeperNotFoundException e) {
+			logger.debug("Region {} is deleted, ignoring statistics", region.getIdentifier());
+		}
 	}
 	
 	/**
