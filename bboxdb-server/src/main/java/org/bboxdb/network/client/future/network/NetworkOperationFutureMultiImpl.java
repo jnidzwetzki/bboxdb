@@ -64,9 +64,11 @@ public class NetworkOperationFutureMultiImpl implements NetworkOperationFuture {
 	}
 	
 	public boolean handleErrorCallback(final NetworkOperationFuture future) {
-		if(this.completeFuture != null) {
-			// Ignore error
-			return false;
+		final NetworkOperationFuture readyFuture = this.completeFuture;
+		
+		if(readyFuture != null) {
+			// Ignore the error when the operation is already successful
+			return ! readyFuture.isFailed();
 		}
 		
 		if(errorCallback == null) {
@@ -178,8 +180,15 @@ public class NetworkOperationFutureMultiImpl implements NetworkOperationFuture {
 	 */
 	@Override
 	public boolean isFailed() {
-		return futures.stream()
-				.anyMatch(f -> f.isFailed());
+		final NetworkOperationFuture readyFuture = this.completeFuture;
+		
+		if(readyFuture != null) {
+			return readyFuture.isFailed();
+		}
+		
+		// Only one future needs to be successful
+		return ! futures.isEmpty() && futures.stream()
+				.allMatch(f -> f.isFailed());
 	}
 
 	/* (non-Javadoc)

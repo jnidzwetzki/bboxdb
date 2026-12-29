@@ -85,8 +85,15 @@ public class TestMultiFuture {
 		final NetworkOperationFutureMultiImpl multiFuture2 = new NetworkOperationFutureMultiImpl(
 				Arrays.asList(future1, future2));
 		
+		// Only one future needs to be successful
 		Assert.assertTrue(multiFuture2.isDone());
-		Assert.assertTrue(multiFuture2.isFailed());
+		Assert.assertFalse(multiFuture2.isFailed());
+		
+		final NetworkOperationFutureMultiImpl multiFuture3 = new NetworkOperationFutureMultiImpl(
+				Arrays.asList(future2, future2));
+		
+		Assert.assertTrue(multiFuture3.isDone());
+		Assert.assertTrue(multiFuture3.isFailed());
 	}
 	
 	@Test(timeout=60000)
@@ -110,6 +117,35 @@ public class TestMultiFuture {
 		Assert.assertTrue(multiFuture2.isDone());
 
 		latch.await();
+	}
+	
+	/**
+	 * One replicate fails, after another replicate has answered the operation
+	 */
+	@Test(timeout=60000)
+	public void testFailureAfterSuccess() throws InterruptedException {
+		final NetworkOperationFutureImpl future1 = getPendingNetworkFuture();
+		final NetworkOperationFutureImpl future2 = getPendingNetworkFuture();
+		
+		final OperationFutureImpl<Boolean> future = new OperationFutureImpl<>(
+				() -> Arrays.asList(new NetworkOperationFutureMultiImpl(Arrays.asList(future1, future2))));
+		
+		final AtomicInteger successCallbacks = new AtomicInteger(0);
+		final AtomicInteger failureCallbacks = new AtomicInteger(0);
+		future.addSuccessCallbackConsumer(c -> successCallbacks.incrementAndGet());
+		future.addFailureCallbackConsumer(c -> failureCallbacks.incrementAndGet());
+		
+		future1.fireCompleteEvent();
+		future.waitForCompletion();
+		Assert.assertFalse(future.isFailed());
+		
+		future2.setFailedState();
+		Assert.assertFalse(future.isFailed());
+		
+		future2.fireCompleteEvent();
+		Assert.assertFalse(future.isFailed());
+		Assert.assertEquals(1, successCallbacks.get());
+		Assert.assertEquals(0, failureCallbacks.get());
 	}
 	
 	/**
