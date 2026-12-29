@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.bboxdb.distribution.zookeeper.TupleStoreAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
@@ -84,23 +85,27 @@ public class QueryHelper {
 
 
 	/**
-	 * Check that all regions that are requested by the client are stored on this node. 
+	 * Get the tables of the regions that are requested by the client. Other local regions are not 
+	 * read, the client sends a separate request for them if needed.
+	 * 
+	 * All requested regions have to be stored on this node. 
 	 * The client might use an outdated routing, e.g., when a region was split. In this case, 
 	 * the query has to fail and the client has to retry it with an updated routing.
 	 * 
 	 * @param routingHeader
 	 * @param localTables
+	 * @return
 	 * @throws BBoxDBException
 	 */
-	public static void checkRequestedRegions(final RoutingHeader routingHeader, 
+	public static List<TupleStoreName> getRequestedTables(final RoutingHeader routingHeader, 
 			final List<TupleStoreName> localTables) throws BBoxDBException {
 		
 		if(! routingHeader.isRoutedPackage() || routingHeader.getHopCount() == 0) {
-			return;
+			return localTables;
 		}
 		
-		final Set<Long> missingRegions = new HashSet<>(
-				routingHeader.getRoutingHop().getDistributionRegions().keySet());
+		final Set<Long> requestedRegions = routingHeader.getRoutingHop().getDistributionRegions().keySet();
+		final Set<Long> missingRegions = new HashSet<>(requestedRegions);
 		
 		localTables.forEach(t -> missingRegions.remove(t.getRegionId().getAsLong()));
 		
@@ -108,6 +113,10 @@ public class QueryHelper {
 			throw new BBoxDBException("The requested regions " + missingRegions 
 					+ " are not available on this node");
 		}
+		
+		return localTables.stream()
+				.filter(t -> requestedRegions.contains(t.getRegionId().getAsLong()))
+				.collect(Collectors.toList());
 	}
 
 	/**

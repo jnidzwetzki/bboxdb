@@ -134,8 +134,8 @@ public final class KeyClientQuery implements ClientQuery {
 			final TupleStoreManagerRegistry storageRegistry = clientConnectionHandler
 					.getStorageRegistry();
 
-			final List<TupleStoreName> localTables = regionIdMapper.getAllLocalTables(requestTable);
-			QueryHelper.checkRequestedRegions(routingHeader, localTables);
+			final List<TupleStoreName> localTables = QueryHelper.getRequestedTables(
+					routingHeader, regionIdMapper.getAllLocalTables(requestTable));
 
 			// Are some tables unknown and needs to be created?
 			TupleStoreManagerRegistryHelper.createMissingTables(requestTable, storageRegistry,

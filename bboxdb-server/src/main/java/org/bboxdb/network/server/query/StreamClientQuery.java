@@ -139,8 +139,9 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 
 			final DistributionRegionIdMapper regionIdMapper = spacePartitioner.getDistributionRegionIdMapper();
 
-			final List<TupleStoreName> localTablesForTable = regionIdMapper.getAllLocalTables(requestTable);
-			QueryHelper.checkRequestedRegions(routingHeader, localTablesForTable);
+			final List<TupleStoreName> localTablesForTable = QueryHelper.getRequestedTables(
+					routingHeader, regionIdMapper.getAllLocalTables(requestTable));
+
 			localTablesForTable.sort((c1, c2) -> c1.compareTo(c2));
 			localTables.put(requestTable, localTablesForTable);
 		}

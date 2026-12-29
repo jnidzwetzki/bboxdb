@@ -17,6 +17,8 @@
  *******************************************************************************/
 package org.bboxdb.network.client.future.client;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -70,8 +72,19 @@ public class ReadRepair {
 		}
 
 		try {
-			for(int resultId = 0; resultId < futures.size(); resultId++) {
-				performReadRepairForResult(allTuples, resultId);
+			// One server can answer several requests, e.g., one for each region
+			final Map<BBoxDBConnection, List<NetworkOperationFuture>> futuresPerConnection = new HashMap<>();
+			
+			for(final NetworkOperationFuture future : futures) {
+				
+				// Unable to perform read repair when the connection is not known
+				if(future.getConnection() != null) {
+					futuresPerConnection.computeIfAbsent(future.getConnection(), c -> new ArrayList<>()).add(future);
+				}
+			}
+			
+			for(final Map.Entry<BBoxDBConnection, List<NetworkOperationFuture>> entry : futuresPerConnection.entrySet()) {
+				performReadRepairForConnection(allTuples, entry.getKey(), entry.getValue());
 			}
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -82,24 +95,31 @@ public class ReadRepair {
 	}
 
 	/**
-	 * Perform read repair for the given result
+	 * Perform read repair for the results of the given connection
 	 *
 	 * @param allTuples
-	 * @param resultId
+	 * @param bboxDBConnection
+	 * @param connectionFutures
 	 * @throws InterruptedException
 	 * @throws BBoxDBException
 	 * @throws ZookeeperException
 	 */
-	private void performReadRepairForResult(final List<Tuple> allTuples, int resultId)
+	private void performReadRepairForConnection(final List<Tuple> allTuples, 
+			final BBoxDBConnection bboxDBConnection, final List<NetworkOperationFuture> connectionFutures)
 			throws InterruptedException, BBoxDBException, ZookeeperException {
 
-		@SuppressWarnings("unchecked")
-		final List<Tuple> tupleResult = (List<Tuple>) futures.get(resultId).get(true);
-		final BBoxDBConnection bboxDBConnection = futures.get(resultId).getConnection();
-
-		if(bboxDBConnection == null) {
-			// Unable to perform read repair when the connection is not known
-			return;
+		final Set<Tuple> tupleResult = new HashSet<>();
+		final Set<Long> requestedRegions = new HashSet<>();
+		
+		for(final NetworkOperationFuture future : connectionFutures) {
+			@SuppressWarnings("unchecked")
+			final List<Tuple> futureResult = (List<Tuple>) future.get(true);
+			
+			if(futureResult != null) {
+				tupleResult.addAll(futureResult);
+			}
+			
+			requestedRegions.addAll(future.getAffectedRegionIDs());
 		}
 		
 		// Build max version map
@@ -134,6 +154,12 @@ public class ReadRepair {
 			// System is not responsible for the tuple
 			if(routingHeader.getHopCount() == 0) {
 				return;
+			}
+
+			// The region of the tuple was read from another server
+			if(Collections.disjoint(requestedRegions, 
+					routingHeader.getRoutingHop().getDistributionRegions().keySet())) {
+				continue;
 			}
 
 			final EntityIdentifier entityIdentifier = tuple.getEntityIdentifier();

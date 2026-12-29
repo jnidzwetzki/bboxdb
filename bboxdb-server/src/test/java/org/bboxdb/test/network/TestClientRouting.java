@@ -39,6 +39,7 @@ import org.bboxdb.network.client.BBoxDBClient;
 import org.bboxdb.network.client.connection.BBoxDBConnection;
 import org.bboxdb.network.client.connection.RoutingHeaderHelper;
 import org.bboxdb.network.client.future.client.OperationFuture;
+import org.bboxdb.network.client.future.client.ReadRepair;
 import org.bboxdb.network.client.future.network.NetworkOperationFuture;
 import org.bboxdb.network.packets.NetworkRequestPacket;
 import org.bboxdb.network.routing.DistributionRegionHandlingFlag;
@@ -160,6 +161,91 @@ public class TestClientRouting extends BBoxDBTestEnvironment {
 
 		// A server on another system
 		Assert.assertEquals(0, getHops(new InetSocketAddress("192.0.2.1", 50599)));
+	}
+
+	/**
+	 * Both regions are stored on two servers. The result of a server is only compared
+	 * with the tuples of the regions that are requested from this server.
+	 */
+	@Test(timeout=60000)
+	public void testReadRepair() throws Exception {
+		final DistributionRegion parent = region;
+		nextSplitPosition = 50;
+		splitRegion();
+
+		final long left = region.getRegionId();
+		final long right = parent.getDirectChildren().stream()
+				.mapToLong(DistributionRegion::getRegionId)
+				.filter(r -> r != left)
+				.findFirst()
+				.getAsLong();
+
+		final BBoxDBInstance instance1 = new BBoxDBInstance("192.0.2.1:50599");
+		final BBoxDBInstance instance2 = new BBoxDBInstance("192.0.2.2:50599");
+
+		for(final DistributionRegion child : parent.getDirectChildren()) {
+			RedistributionTestHelper.moveRegion(child, instance1, instance2);
+		}
+
+		final Tuple leftTuple = new Tuple("1", BOX, "abc".getBytes());
+		final Tuple leftTuple2 = new Tuple("2", BOX, "abc".getBytes());
+		final Tuple rightTuple = new Tuple("3", new Hyperrectangle(60d, 61d, 1d, 2d), "abc".getBytes());
+
+		final BBoxDBConnection connection1 = getReadRepairConnection(instance1);
+		final BBoxDBConnection connection2 = getReadRepairConnection(instance2);
+
+		// Both regions are read from the same server
+		new ReadRepair(TABLE, List.of(
+				getReadyFuture(connection1, left, leftTuple), 
+				getReadyFuture(connection1, right, rightTuple)))
+			.performReadRepair(List.of(leftTuple, rightTuple));
+
+		// Each region is read from another server
+		new ReadRepair(TABLE, List.of(
+				getReadyFuture(connection1, left, leftTuple), 
+				getReadyFuture(connection2, right, rightTuple)))
+			.performReadRepair(List.of(leftTuple, rightTuple));
+
+		Mockito.verify(connection1.getBboxDBClient(), Mockito.never())
+			.insertTuple(Mockito.any(), Mockito.any(), Mockito.any(RoutingHeader.class));
+		Mockito.verify(connection2.getBboxDBClient(), Mockito.never())
+			.insertTuple(Mockito.any(), Mockito.any(), Mockito.any(RoutingHeader.class));
+
+		// The second server has not stored all tuples of the region
+		new ReadRepair(TABLE, List.of(
+				getReadyFuture(connection1, left, leftTuple, leftTuple2), 
+				getReadyFuture(connection2, left, leftTuple)))
+			.performReadRepair(List.of(leftTuple, leftTuple2));
+
+		Mockito.verify(connection1.getBboxDBClient(), Mockito.never())
+			.insertTuple(Mockito.any(), Mockito.any(), Mockito.any(RoutingHeader.class));
+		Mockito.verify(connection2.getBboxDBClient())
+			.insertTuple(Mockito.any(), Mockito.any(), Mockito.any(RoutingHeader.class));
+		Mockito.verify(connection2.getBboxDBClient())
+			.insertTuple(Mockito.eq(TABLE), Mockito.eq(leftTuple2), Mockito.any(RoutingHeader.class));
+	}
+
+	/**
+	 * Get a connection to the given instance
+	 */
+	private static BBoxDBConnection getReadRepairConnection(final BBoxDBInstance instance) {
+		final BBoxDBClient repairClient = Mockito.mock(BBoxDBClient.class);
+		final BBoxDBConnection connection = Mockito.mock(BBoxDBConnection.class);
+		Mockito.when(connection.getServerAddress()).thenReturn(instance.getInetSocketAddress());
+		Mockito.when(connection.getBboxDBClient()).thenReturn(repairClient);
+		return connection;
+	}
+
+	/**
+	 * Get the result of a query that has read the given region
+	 */
+	private static NetworkOperationFuture getReadyFuture(final BBoxDBConnection connection, 
+			final long regionId, final Tuple... tuples) throws Exception {
+		final NetworkOperationFuture future = Mockito.mock(NetworkOperationFuture.class);
+		Mockito.when(future.getConnection()).thenReturn(connection);
+		Mockito.when(future.getAffectedRegionIDs()).thenReturn(Set.of(regionId));
+		Mockito.when(future.get(true)).thenReturn(List.of(tuples));
+		return future;
 	}
 
 	/**

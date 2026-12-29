@@ -121,6 +121,42 @@ public class TestClientQuery extends BBoxDBTestEnvironment {
 	}
 
 	/**
+	 * Two regions are stored on this node, only the requested regions are read
+	 */
+	@Test(timeout=60000)
+	public void testOnlyRequestedRegionsAreRead() throws Exception {
+		SpacePartitionerCache.getInstance()
+			.getSpacePartitionerForGroupName(TEST_GROUP)
+			.getDistributionRegionIdMapper()
+			.addMapping(1, Hyperrectangle.FULL_SPACE);
+
+		final TupleStoreManager manager = registry.createTableIfNotExist(
+				TABLE.cloneWithDifferntRegionId(1), new TupleStoreConfiguration());
+		manager.put(new Tuple("key2", new Hyperrectangle(1d, 1d, 1d, 1d), "value".getBytes()));
+		manager.put(new Tuple("key3", new Hyperrectangle(1d, 1d, 1d, 1d), "value".getBytes()));
+
+		Assert.assertEquals(1, getNumberOfTuples(getStreamQuery(0)));
+		Assert.assertEquals(2, getNumberOfTuples(getStreamQuery(1)));
+		Assert.assertEquals(3, getNumberOfTuples(getStreamQuery(0, 1)));
+
+		Assert.assertEquals(1, getNumberOfTuples(getKeyQuery(0)));
+		Assert.assertEquals(0, getNumberOfTuples(getKeyQuery(1)));
+
+		// All regions are read when the package is not routed
+		Assert.assertEquals(3, getNumberOfTuples(new StreamClientQuery(m -> new FullTablescanOperator(m.get(0)), 
+				false, (short) 0, connectionHandler, (short) 1, Arrays.asList(TABLE), new RoutingHeader(false))));
+	}
+
+	/**
+	 * Execute the query and get the number of sent tuples
+	 */
+	private static long getNumberOfTuples(final ClientQuery query) throws Exception {
+		query.fetchAndSendNextTuples((short) 1);
+		Assert.assertTrue(query.isQueryDone());
+		return query.getTotalSendTuples();
+	}
+
+	/**
 	 * Region 5 is requested by the client, but it is not stored on this node (e.g., after a split)
 	 */
 	@Test(timeout=60000)
