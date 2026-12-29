@@ -185,8 +185,24 @@ public final class BBoxDBClient implements BBoxDB {
 				lastRouting.set(currentRouting);
 			}
 
-			return futureBuilder.apply(lastRouting.get()).get();
+			return futureBuilder.apply(checkRouting(lastRouting.get())).get();
 		};
+	}
+
+	/**
+	 * Check that the routing is known. This has to be done before a sequence number is 
+	 * generated, the number is only released when the package is sent.
+	 * 
+	 * @param routingHeader
+	 * @return
+	 */
+	private static RoutingHeader checkRouting(final RoutingHeader routingHeader) {
+		if(routingHeader == null) {
+			throw new IllegalStateException("Unable to determine the routing of the operation, "
+					+ "see the log for details");
+		}
+
+		return routingHeader;
 	}
 
 	/* (non-Javadoc)
@@ -232,9 +248,9 @@ public final class BBoxDBClient implements BBoxDB {
 	public EmptyResultFuture lockTuple(final String table, final Tuple tuple,
 			final boolean deleteOnTimeout) throws BBoxDBException {
 
-		final RoutingHeader routingHeader = RoutingHeaderHelper.getRoutingHeaderForLocalSystemWriteNE(
+		final RoutingHeader routingHeader = checkRouting(RoutingHeaderHelper.getRoutingHeaderForLocalSystemWriteNE(
 				table, Hyperrectangle.FULL_SPACE, true, connection.getServerAddress(), 
-				EnumSet.noneOf(DistributionRegionHandlingFlag.class));
+				EnumSet.noneOf(DistributionRegionHandlingFlag.class)));
 
 		final Supplier<List<NetworkOperationFuture>> future =
 				createLockTupleFuture(table, tuple, deleteOnTimeout, routingHeader);
@@ -499,8 +515,8 @@ public final class BBoxDBClient implements BBoxDB {
 			final ContinuousQueryPlan queryPlan) {
 
 		final Supplier<NetworkRequestPacket> packageSupplier = () -> {
-			final RoutingHeader routingHeaderSupplier = RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
-					queryPlan.getStreamTable(), queryPlan.getQueryRange(), false, connection.getServerAddress());
+			final RoutingHeader routingHeaderSupplier = checkRouting(RoutingHeaderHelper.getRoutingHeaderForLocalSystemReadNE(
+					queryPlan.getStreamTable(), queryPlan.getQueryRange(), false, connection.getServerAddress()));
 
 			final short nextSequenceNumber = connection.getNextSequenceNumber();
 	

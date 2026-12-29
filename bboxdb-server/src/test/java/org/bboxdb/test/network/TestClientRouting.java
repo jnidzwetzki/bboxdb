@@ -44,6 +44,7 @@ import org.bboxdb.network.client.future.network.NetworkOperationFuture;
 import org.bboxdb.network.packets.NetworkRequestPacket;
 import org.bboxdb.network.routing.DistributionRegionHandlingFlag;
 import org.bboxdb.network.routing.RoutingHeader;
+import org.bboxdb.query.ContinuousQueryPlan;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.bboxdb.storage.entity.Tuple;
@@ -134,6 +135,43 @@ public class TestClientRouting extends BBoxDBTestEnvironment {
 		testOperation(25, () -> client.queryVersionTime(TABLE, 1));
 		testOperation(12, () -> client.queryInsertedTime(TABLE, 1));
 		testOperation(12, () -> client.querySpatialJoin(List.of(TABLE, TABLE), BOX, new ArrayList<>()));
+	}
+
+	/**
+	 * The routing of an operation can not be determined. In this case, no sequence number must 
+	 * be generated, because it would never be released.
+	 */
+	@Test(timeout=60000)
+	public void testUnknownRouting() throws Exception {
+		final String unknownTable = "unknowngroup_table";
+		final Tuple tuple = new Tuple("1", BOX, "abc".getBytes());
+
+		// The server does not store the region
+		final BBoxDBConnection connection = getConnection();
+		Mockito.when(connection.getServerAddress()).thenReturn(new InetSocketAddress("192.0.2.1", 50599));
+		final BBoxDBClient otherClient = new BBoxDBClient(connection);
+
+		final ContinuousQueryPlan queryPlan = Mockito.mock(ContinuousQueryPlan.class);
+		Mockito.when(queryPlan.getStreamTable()).thenReturn(TABLE);
+		Mockito.when(queryPlan.getQueryRange()).thenReturn(BOX);
+
+		assertUnknownRouting(() -> otherClient.put(TABLE, tuple));
+		assertUnknownRouting(() -> otherClient.queryRectangle(TABLE, BOX, new ArrayList<>()));
+		assertUnknownRouting(() -> otherClient.queryRectangleAndTime(TABLE, BOX, 1));
+		assertUnknownRouting(() -> otherClient.queryContinuous(queryPlan));
+		assertUnknownRouting(() -> otherClient.queryVersionTime(unknownTable, 1));
+		assertUnknownRouting(() -> otherClient.lockTuple(unknownTable, tuple, false));
+
+		Mockito.verify(connection, Mockito.never()).getNextSequenceNumber();
+	}
+
+	/**
+	 * The operation fails with a message
+	 */
+	private static void assertUnknownRouting(final ClientOperation operation) {
+		final IllegalStateException exception = Assert.assertThrows(IllegalStateException.class, 
+				() -> operation.execute());
+		Assert.assertTrue(exception.getMessage(), exception.getMessage().contains("routing"));
 	}
 
 	/**
