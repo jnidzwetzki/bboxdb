@@ -88,25 +88,28 @@ public class NetworkOperationFutureMultiImpl implements NetworkOperationFuture {
 	}
 
 	public synchronized void handleSuccessCallback(final NetworkOperationFuture future) {
-		if(this.completeFuture == null) {
-			this.completeFuture = future;
+		// Another replicate has already answered the operation
+		if(this.completeFuture != null) {
+			return;
+		}
+		
+		this.completeFuture = future;
+		
+		// Cancel all other operations
+		final List<NetworkOperationFuture> futuresToCancel = futures.stream()
+			.filter(f -> ! f.equals(completeFuture))
+			.collect(Collectors.toList());
+		
+		for(final NetworkOperationFuture futureToCancel : futuresToCancel) {
+			final BBoxDBConnection connection = futureToCancel.getConnection();
 			
-			// Cancel all other operations
-			final List<NetworkOperationFuture> futuresToCancel = futures.stream()
-				.filter(f -> ! f.equals(completeFuture))
-				.collect(Collectors.toList());
-			
-			for(final NetworkOperationFuture futureToCancel : futuresToCancel) {
-				final BBoxDBConnection connection = futureToCancel.getConnection();
-				
-				if(connection == null) {
-					continue;
-				}
-				
-				final short requestId = futureToCancel.getRequestId();
-				
-				connection.getBboxDBClient().cancelRequest(requestId);
+			if(connection == null) {
+				continue;
 			}
+			
+			final short requestId = futureToCancel.getRequestId();
+			
+			connection.getBboxDBClient().cancelRequest(requestId);
 		}
 		
 		if(successCallback != null) {

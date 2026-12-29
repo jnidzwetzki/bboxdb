@@ -120,6 +120,28 @@ public class TestMultiFuture {
 	}
 	
 	/**
+	 * Both replicates answer the operation, the callbacks must only be executed once
+	 */
+	@Test(timeout=60000)
+	public void testTwoSuccessful() throws InterruptedException {
+		final NetworkOperationFutureImpl future1 = getPendingNetworkFuture();
+		final NetworkOperationFutureImpl future2 = getPendingNetworkFuture();
+		
+		final OperationFutureImpl<Boolean> future = new OperationFutureImpl<>(
+				() -> Arrays.asList(new NetworkOperationFutureMultiImpl(Arrays.asList(future1, future2))));
+		
+		final AtomicInteger successCallbacks = new AtomicInteger(0);
+		future.addSuccessCallbackConsumer(c -> successCallbacks.incrementAndGet());
+		
+		future1.fireCompleteEvent();
+		future2.fireCompleteEvent();
+		future.waitForCompletion();
+		
+		Assert.assertFalse(future.isFailed());
+		Assert.assertEquals(1, successCallbacks.get());
+	}
+	
+	/**
 	 * One replicate fails, after another replicate has answered the operation
 	 */
 	@Test(timeout=60000)
