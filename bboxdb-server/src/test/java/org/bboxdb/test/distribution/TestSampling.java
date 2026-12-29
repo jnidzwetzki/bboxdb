@@ -18,6 +18,7 @@
 package org.bboxdb.test.distribution;
 
 import org.bboxdb.test.BBoxDBTestEnvironment;
+import java.util.Arrays;
 import java.util.Collection;
 
 import org.bboxdb.commons.RejectedException;
@@ -232,6 +233,43 @@ public class TestSampling extends BBoxDBTestEnvironment {
 		
 		Assert.assertTrue(coveringBox.isCoveringPointInDimension(splitPoint0, 0));
 		Assert.assertTrue(coveringBox.isCoveringPointInDimension(splitPoint1, 1));	
+	}
+	
+	/**
+	 * The split point must not be on the border of the region
+	 * @throws StorageManagerException 
+	 */
+	@Test(timeout=60000)
+	public void testSplitPointIsInsideOfRegion() throws StorageManagerException {
+		// Most tuples are located on the border
+		assertSplitPoint(5, new Hyperrectangle(0d, 10d), new Hyperrectangle(10d, 10d), 
+				new Hyperrectangle(10d, 10d), new Hyperrectangle(5d, 5d));
+		assertSplitPoint(5, new Hyperrectangle(0d, 10d), new Hyperrectangle(0d, 0d), 
+				new Hyperrectangle(0d, 0d), new Hyperrectangle(5d, 5d));
+		
+		// The rounded value is on the border or outside of the region
+		assertSplitPoint(1.000002, new Hyperrectangle(1d, 1.000004d), new Hyperrectangle(1.000002d, 1.000002d));
+		assertSplitPoint(1.000006, new Hyperrectangle(1.000005d, 1.000008d), new Hyperrectangle(1.000006d, 1.000006d));
+		
+		// All tuples cover the whole region
+		assertSplitPoint(5, new Hyperrectangle(0d, 10d), new Hyperrectangle(0d, 10d));
+		assertSplitPoint(7, new Hyperrectangle(4d, 10d), new Hyperrectangle(0d, 10d));
+		
+		// No split is possible
+		final SplitpointStrategy strategy = new SamplingBasedSplitStrategy(Arrays.asList(new Hyperrectangle(1d, 1d)));
+		Assert.assertThrows(StorageManagerException.class, () -> strategy.getSplitPoint(0, new Hyperrectangle(1d, 1d)));
+	}
+	
+	/**
+	 * Check the split point and that the region can be split at this point
+	 */
+	private static void assertSplitPoint(final double expected, final Hyperrectangle region, 
+			final Hyperrectangle... samples) throws StorageManagerException {
+		
+		final double splitPoint = new SamplingBasedSplitStrategy(Arrays.asList(samples)).getSplitPoint(0, region);
+		Assert.assertEquals(expected, splitPoint, 0.0000001);
+		Assert.assertTrue(region.splitAndGetLeft(splitPoint, 0, true).getExtent(0) > 0);
+		Assert.assertTrue(region.splitAndGetRight(splitPoint, 0, false).getExtent(0) > 0);
 	}
 	
 	/**

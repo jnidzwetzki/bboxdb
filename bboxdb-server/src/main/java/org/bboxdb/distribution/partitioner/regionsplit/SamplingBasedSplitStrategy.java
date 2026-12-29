@@ -55,6 +55,21 @@ public final class SamplingBasedSplitStrategy implements SplitpointStrategy {
 			throw new StorageManagerException("Unable to determine split point, samples list is empty");
 		}
 		
+		// A region can not be split on its border
+		final DoubleInterval regionInterval = coveringBox.getIntervalForDimension(splitDimension);
+		pointSamples.removeIf(p -> ! isInside(p, regionInterval));
+		
+		if(pointSamples.isEmpty()) {
+			final double middle = regionInterval.getMidpoint();
+			
+			if(! isInside(middle, regionInterval)) {
+				throw new StorageManagerException("Unable to determine split point, region is too small");
+			}
+			
+			// All samples are on the border, e.g., because all tuples cover the whole region
+			return middle;
+		}
+		
 		// Sort points
 		pointSamples.sort((i1, i2) -> Double.compare(i1,i2));
 		
@@ -63,7 +78,22 @@ public final class SamplingBasedSplitStrategy implements SplitpointStrategy {
 		final double splitPosition = pointSamples.get(midpoint);
 		final double splitPositonRound = MathUtil.round(splitPosition, 5);
 		
+		// The rounded position can be outside of a small region
+		if(! isInside(splitPositonRound, regionInterval)) {
+			return splitPosition;
+		}
+		
 		return splitPositonRound;
+	}
+	
+	/**
+	 * Is the point inside of the interval and not on the border?
+	 * @param point
+	 * @param interval
+	 * @return
+	 */
+	private boolean isInside(final double point, final DoubleInterval interval) {
+		return point > interval.getBegin() && point < interval.getEnd();
 	}
 
 	/**
