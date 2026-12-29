@@ -42,6 +42,11 @@ public class TestFuture {
 	 */
 	private final static int RETRIES_IN_TEST = 5;	
 	
+	/**
+	 * The message of the exception that is thrown by a retry
+	 */
+	private final static String RETRY_ERROR = "Exception in retry";
+	
 	@Test(timeout=60000)
 	public void testNoRetry1() throws InterruptedException {
 		final NetworkOperationFutureImpl networkFuture = getFailingNetworkFuture();
@@ -308,6 +313,109 @@ public class TestFuture {
 				getFailingNetworkFuture(), getReadyNetworkFuture());
 		assertOnlyOneFailureCallback(FutureRetryPolicy.RETRY_POLICY_NONE, 
 				getReadyNetworkFuture(), getFailingNetworkFuture());
+	}
+	
+	/**
+	 * The operation fails when the futures of the retry can not be created
+	 */
+	@Test(timeout=60000)
+	public void testExceptionInRetry1() throws InterruptedException {
+		final AtomicInteger executions = new AtomicInteger();
+		
+		assertRetryFails(FutureRetryPolicy.RETRY_POLICY_ALL_FUTURES, () -> {
+			if(executions.incrementAndGet() > 1) {
+				throw new IllegalStateException(RETRY_ERROR);
+			}
+			
+			return Arrays.asList(getFailingNetworkFuture(), getReadyNetworkFuture());
+		});
+		
+		Assert.assertEquals(2, executions.get());
+	}
+	
+	/**
+	 * The operation fails when the package of the retry can not be created
+	 */
+	@Test(timeout=60000)
+	public void testExceptionInRetry2() throws InterruptedException {
+		for(final FutureRetryPolicy retryPolicy : Arrays.asList(
+				FutureRetryPolicy.RETRY_POLICY_ONE_FUTURE, FutureRetryPolicy.RETRY_POLICY_ALL_FUTURES)) {
+			
+			final AtomicInteger executions = new AtomicInteger();
+			
+			final NetworkOperationFutureImpl networkFuture = new NetworkOperationFutureImpl(
+					BBoxDBTestHelper.MOCKED_CONNECTION, () -> {
+						if(executions.incrementAndGet() > 1) {
+							throw new IllegalStateException(RETRY_ERROR);
+						}
+						
+						return null;
+					}) {
+				
+				@Override
+				public void execute() {
+					super.execute();
+					setFailedState();
+					fireCompleteEvent();
+				}
+			};
+			
+			assertRetryFails(retryPolicy, () -> Arrays.asList(networkFuture, getReadyNetworkFuture()));
+			Assert.assertEquals(2, executions.get());
+		}
+	}
+	
+	/**
+	 * The operation is finished and keeps the result, even if a callback throws an exception
+	 */
+	@Test(timeout=60000)
+	public void testExceptionInCallback() throws InterruptedException {
+		final AtomicInteger executions = new AtomicInteger();
+		final AtomicInteger errorCalls = new AtomicInteger();
+		
+		final Supplier<List<NetworkOperationFuture>> supplier = () -> Arrays.asList(
+				executions.incrementAndGet() == 1 ? getFailingNetworkFuture() : getReadyNetworkFuture());
+		
+		final OperationFutureImpl<Boolean> future = new OperationFutureImpl<>(supplier, 
+				FutureRetryPolicy.RETRY_POLICY_ALL_FUTURES, 
+				Arrays.asList(f -> { throw new IllegalStateException("Exception in callback"); }),
+				Arrays.asList(f -> errorCalls.incrementAndGet()));
+		
+		future.waitForCompletion();
+		
+		Assert.assertTrue(future.isDone());
+		Assert.assertFalse(future.isFailed());
+		Assert.assertEquals(2, executions.get());
+		
+		// The scheduler has only one thread, wait until the retry is completely processed
+		new OperationFutureImpl<>(() -> Arrays.asList(getFailingNetworkFuture()), 
+				FutureRetryPolicy.RETRY_POLICY_ALL_FUTURES).waitForCompletion();
+		
+		Assert.assertFalse(future.isFailed());
+		Assert.assertEquals(0, errorCalls.get());
+	}
+	
+	/**
+	 * Execute an operation whose retry throws an exception
+	 */
+	private static void assertRetryFails(final FutureRetryPolicy retryPolicy, 
+			final Supplier<List<NetworkOperationFuture>> supplier) throws InterruptedException {
+		
+		final AtomicInteger successCalls = new AtomicInteger();
+		final AtomicInteger errorCalls = new AtomicInteger();
+		
+		final OperationFutureImpl<Boolean> future = new OperationFutureImpl<>(supplier, retryPolicy, 
+				Arrays.asList(f -> successCalls.incrementAndGet()), 
+				Arrays.asList(f -> errorCalls.incrementAndGet()));
+		
+		future.waitForCompletion();
+		
+		Assert.assertTrue(future.isDone());
+		Assert.assertTrue(future.isFailed());
+		Assert.assertTrue(future.getAllMessages(), future.getAllMessages().contains(RETRY_ERROR));
+		Assert.assertTrue(future.getAffectedRegionIDs().isEmpty());
+		Assert.assertEquals(1, errorCalls.get());
+		Assert.assertEquals(0, successCalls.get());
 	}
 	
 	/**

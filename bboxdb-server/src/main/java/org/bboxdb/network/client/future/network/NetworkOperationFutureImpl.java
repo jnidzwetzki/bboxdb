@@ -17,6 +17,7 @@
  *******************************************************************************/
 package org.bboxdb.network.client.future.network;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -402,6 +403,12 @@ public class NetworkOperationFutureImpl implements NetworkOperationFuture {
 
 	@Override
 	public Set<Long> getAffectedRegionIDs() {
+		
+		// Nothing was sent
+		if(lastTransmittedPackage == null) {
+			return Collections.emptySet();
+		}
+		
 		final List<RoutingHop> routingList = lastTransmittedPackage.getRoutingHeader().getRoutingList();
 		
 		return routingList.stream()

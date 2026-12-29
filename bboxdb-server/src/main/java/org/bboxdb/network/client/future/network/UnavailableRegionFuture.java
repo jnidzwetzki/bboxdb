@@ -17,9 +17,6 @@
  *******************************************************************************/
 package org.bboxdb.network.client.future.network;
 
-import java.util.Collections;
-import java.util.Set;
-
 /**
  * The future of an operation that can not be sent, because the needed region is not 
  * available. The execution of this future always fails.
@@ -45,10 +42,5 @@ public final class UnavailableRegionFuture extends NetworkOperationFutureImpl {
 	public void execute() {
 		setFailedState();
 		fireCompleteEvent();
-	}
-
-	@Override
-	public Set<Long> getAffectedRegionIDs() {
-		return Collections.emptySet();
 	}
 }

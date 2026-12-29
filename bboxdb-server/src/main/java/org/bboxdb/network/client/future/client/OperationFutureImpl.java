@@ -18,6 +18,7 @@
 package org.bboxdb.network.client.future.client;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -34,6 +35,7 @@ import java.util.stream.Collectors;
 import org.bboxdb.network.client.BBoxDBClient;
 import org.bboxdb.network.client.connection.BBoxDBConnection;
 import org.bboxdb.network.client.future.network.NetworkOperationFuture;
+import org.bboxdb.network.client.future.network.NetworkOperationFutureImpl;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -186,15 +188,18 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 		if (allDone) {
 			
 			// The result is known when all futures are done
-			if(networkOperationFuture != null) {
-				if(isFailed()) {
-					runFailureCallbacks();
-				} else {
-					runSuccessCallbacks();
+			try {
+				if(networkOperationFuture != null) {
+					if(isFailed()) {
+						runFailureCallbacks();
+					} else {
+						runSuccessCallbacks();
+					}
 				}
+			} finally {
+				// The operation is also finished when a callback throws an exception
+				readyLatch.countDown();
 			}
-			
-			readyLatch.countDown();
 		}
 	}
 
@@ -516,12 +521,6 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 		}
 
 		final Runnable futureTask = () -> {
-			
-			// Already finished
-			if(readyLatch.getCount() == 0) {
-				return;
-			}
-			
 			cancelOldFuture(future);
 			future.execute();
 		};
@@ -532,7 +531,7 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 		errorHistory.append("Schedule in " + delay);
 		errorHistory.append(future.getMessageWithConnectionName());
 		
-		scheduler.schedule(futureTask, delay, TimeUnit.MILLISECONDS);
+		scheduler.schedule(() -> executeRetry(futureTask), delay, TimeUnit.MILLISECONDS);
 				
 		logger.debug("Reschedule event for type [delay={}, type={}] in handleOneFutureRetry", delay, future.getClass().toString());
 
@@ -563,12 +562,6 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 		retryScheduled = true;
 
 		final Runnable futureTask = () -> {
-			
-			// Already finished
-			if(readyLatch.getCount() == 0) {
-				return;
-			}
-			
 			cancelAllFutures();
 			execute();
 		};
@@ -580,11 +573,57 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 		errorHistory.append("Schedule in " + delay);
 		errorHistory.append(future.getMessageWithConnectionName());
 		
-		scheduler.schedule(futureTask, delay, TimeUnit.MILLISECONDS);
+		scheduler.schedule(() -> executeRetry(futureTask), delay, TimeUnit.MILLISECONDS);
 
 		logger.debug("Reschedule event for type [delay={}, type={}] in handleAllFutureRetry", delay, future.getClass().toString());
 
 		return true;
+	}
+
+	/**
+	 * Execute the retry. The scheduler ignores exceptions, so the operation has to be 
+	 * finished when the retry can not be executed.
+	 * 
+	 * @param futureTask
+	 */
+	private void executeRetry(final Runnable futureTask) {
+		
+		// Already finished
+		if(readyLatch.getCount() == 0) {
+			return;
+		}
+		
+		try {
+			futureTask.run();
+		} catch(Throwable e) {
+			logger.error("Got an exception while executing an operation again", e);
+			
+			// The exception could also be thrown by a callback of the finished operation
+			if(readyLatch.getCount() != 0) {
+				failOperation("Unable to execute the operation again: " + e);
+			}
+		}
+	}
+	
+	/**
+	 * Let the whole operation fail, the results of the old futures are ignored
+	 * @param message
+	 */
+	private void failOperation(final String message) {
+		
+		try {
+			cancelAllFutures();
+		} catch(RuntimeException e) {
+			logger.error("Unable to cancel the futures of a failed operation", e);
+		}
+		
+		final NetworkOperationFuture failedFuture = new NetworkOperationFutureImpl(null, () -> null);
+		failedFuture.setMessage(message);
+		failedFuture.setFailedState();
+		failedFuture.fireCompleteEvent();
+		
+		futures = Arrays.asList(failedFuture);
+		handleNetworkFutureDone(failedFuture);
 	}
 
 	/**
