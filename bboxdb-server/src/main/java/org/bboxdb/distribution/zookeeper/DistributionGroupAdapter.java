@@ -167,6 +167,9 @@ public class DistributionGroupAdapter {
 		
 		final long createdVersion = NodeMutationHelper.markNodeMutationAsComplete(zookeeperClient, path);
 		
+		// The cache can still contain the space partitioner of a deleted group with the same name
+		SpacePartitionerCache.getInstance().resetSpacePartitioner(distributionGroup);
+		
 		final SpacePartitioner spacePartitioner 
 			= SpacePartitionerCache.getInstance().getSpacePartitionerForGroupName(distributionGroup);
 		
@@ -176,13 +179,25 @@ public class DistributionGroupAdapter {
 	}
 
 	/**
-	 * Get the path for the distribution group id queue
+	 * Get the path for the distribution group id queue. The queue is not deleted together 
+	 * with the group. So, the region ids are not reused when the group is created again, and 
+	 * the data and the events of the old and the new regions can be distinguished.
+	 * 
 	 * @param distributionGroup
 	 * @return
+	 * @throws ZookeeperException 
 	 */
-	public String getDistributionGroupIdQueuePath(final String distributionGroup) {
-		 return getDistributionGroupPath(distributionGroup) 
+	public String getDistributionGroupIdQueuePath(final String distributionGroup) throws ZookeeperException {
+		
+		// Groups of older versions contain the queue
+		final String groupQueuePath = getDistributionGroupPath(distributionGroup) 
 				 + "/" + ZookeeperNodeNames.NAME_PREFIXQUEUE;
+		
+		if(zookeeperClient.exists(groupQueuePath)) {
+			return groupQueuePath;
+		}
+		
+		return zookeeperClient.getRegionIdsPath() + "/" + distributionGroup;
 	}
 	
 	/**

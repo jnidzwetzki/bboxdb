@@ -238,7 +238,7 @@ public class TestZookeeperIntegration extends BBoxDBTestEnvironment {
 		distributionRegionAdapter.addSystemToDistributionRegion(rootPath, ZookeeperClientFactory.getLocalInstanceName());
 
 		final TupleStoreName tupleStoreName = new TupleStoreName(TEST_GROUP + "_tabletest");
-		final TupleStoreName tupleStoreName0 = new TupleStoreName(TEST_GROUP + "_tabletest_0");
+		final TupleStoreName localTupleStoreName = tupleStoreName.cloneWithDifferntRegionId(rootNode.getRegionId());
 
 		final TupleStoreConfiguration configuration = TupleStoreConfigurationBuilder.create().build();
 
@@ -246,17 +246,17 @@ public class TestZookeeperIntegration extends BBoxDBTestEnvironment {
 
 		final TupleStoreManagerRegistry storageRegistry = new TupleStoreManagerRegistry();
 		storageRegistry.init();
-		storageRegistry.deleteTable(tupleStoreName0);
-		storageRegistry.createTable(tupleStoreName0, configuration);
+		storageRegistry.deleteTable(localTupleStoreName);
+		storageRegistry.createTable(localTupleStoreName, configuration);
 
-		storageRegistry.getTupleStoreManager(tupleStoreName0);
-		Assert.assertTrue(storageRegistry.isStorageManagerKnown(tupleStoreName0));
+		storageRegistry.getTupleStoreManager(localTupleStoreName);
+		Assert.assertTrue(storageRegistry.isStorageManagerKnown(localTupleStoreName));
 
 		System.out.println("=== Executing deletion");
-		tupleStoreAdapter.deleteTable(tupleStoreName0);
+		tupleStoreAdapter.deleteTable(localTupleStoreName);
 		Thread.sleep(5000);
 
-		Assert.assertFalse(storageRegistry.isStorageManagerKnown(tupleStoreName0));
+		Assert.assertFalse(storageRegistry.isStorageManagerKnown(localTupleStoreName));
 		storageRegistry.shutdown();
 	}
 
@@ -513,7 +513,9 @@ public class TestZookeeperIntegration extends BBoxDBTestEnvironment {
 		System.out.println("====> Executing testNameprefix1()");
 		
 		final DistributionRegion region = getSpacePartitioner().getRootNode();
-		Assert.assertEquals(0, region.getRegionId());
+		
+		final String path = distributionRegionAdapter.getZookeeperPathForDistributionRegion(region);
+		Assert.assertEquals(distributionGroupZookeeperAdapter.getRegionIdForPath(path), region.getRegionId());
 	}
 
 	/**
@@ -533,9 +535,8 @@ public class TestZookeeperIntegration extends BBoxDBTestEnvironment {
 		final DistributionRegion leftChild = region.getDirectChildren().get(0);
 		final DistributionRegion rightChild = region.getDirectChildren().get(1);
 
-		Assert.assertEquals(0, region.getRegionId());
-		Assert.assertEquals(1, leftChild.getRegionId());
-		Assert.assertEquals(2, rightChild.getRegionId());
+		Assert.assertEquals(region.getRegionId() + 1, leftChild.getRegionId());
+		Assert.assertEquals(region.getRegionId() + 2, rightChild.getRegionId());
 	}
 
 	/**

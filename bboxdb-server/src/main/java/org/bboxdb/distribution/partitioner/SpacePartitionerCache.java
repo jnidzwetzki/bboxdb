@@ -21,10 +21,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
 
 import org.apache.zookeeper.WatchedEvent;
 import org.apache.zookeeper.Watcher;
+import org.apache.zookeeper.data.Stat;
 import org.bboxdb.distribution.DistributionGroupConfigurationCache;
 import org.bboxdb.distribution.TupleStoreConfigurationCache;
 import org.bboxdb.distribution.region.DistributionRegionCallback;
@@ -51,6 +53,11 @@ public class SpacePartitionerCache implements Watcher {
 	 */
 	private final Map<String, Long> partitionerVersions;
 	
+	/**
+	 * The zookeeper transaction ids of the group creations
+	 */
+	private final Map<String, Long> creationIds;
+
 	/**
 	 * The region mapper
 	 */
@@ -90,6 +97,7 @@ public class SpacePartitionerCache implements Watcher {
 		this.spacePartitioner = new HashMap<>();
 		this.distributionRegionIdMapper = new HashMap<>();
 		this.partitionerVersions = new HashMap<>();
+		this.creationIds = new ConcurrentHashMap<>();
 		this.callbacks = new HashMap<>();
 		this.zookeeperClient = ZookeeperClientFactory.getZookeeperClient();
 	}
@@ -121,8 +129,9 @@ public class SpacePartitionerCache implements Watcher {
 					final String path = zookeeperClient
 							.getDistributionGroupAdapter().getDistributionGroupPath(groupName);
 				
+					final Stat stat = new Stat();
 					final long version = NodeMutationHelper
-							.getNodeMutationVersion(zookeeperClient, path, this, null);
+							.getNodeMutationVersion(zookeeperClient, path, this, stat);
 				
 					// Create callback list
 					if(! callbacks.containsKey(groupName)) {
@@ -141,6 +150,7 @@ public class SpacePartitionerCache implements Watcher {
 							callbacks.get(groupName), distributionRegionIdMapper.get(groupName));
 				
 					partitionerVersions.put(groupName, version);
+					creationIds.put(groupName, stat.getCzxid());
 					spacePartitioner.put(groupName, adapter);
 				}
 			
@@ -208,12 +218,16 @@ public class SpacePartitionerCache implements Watcher {
 				final String path = zookeeperClient
 						.getDistributionGroupAdapter().getDistributionGroupPath(groupname);
 				
+				final Stat stat = new Stat();
 				final long zookeeperVersion 
-					= NodeMutationHelper.getNodeMutationVersion(zookeeperClient, path, this, null);
+					= NodeMutationHelper.getNodeMutationVersion(zookeeperClient, path, this, stat);
 				
 				final long memoryVersion = getSpacePartitionerVersion(groupname);
 				
-				if(memoryVersion < zookeeperVersion) {
+				// The version of a recreated group can be lower, it depends on the creating instance
+				final boolean isRecreated = creationIds.getOrDefault(groupname, 0l) != stat.getCzxid();
+				
+				if(memoryVersion < zookeeperVersion || isRecreated) {
 					logger.info("Our space partitioner version is {}, zookeeper version is {}", 
 							memoryVersion, zookeeperVersion);
 					
@@ -252,6 +266,7 @@ public class SpacePartitionerCache implements Watcher {
 		}
 		
 		partitionerVersions.remove(groupname);
+		creationIds.remove(groupname);
 		
 		TupleStoreConfigurationCache.getInstance().clear();
 		DistributionGroupConfigurationCache.getInstance().clear();

@@ -199,8 +199,6 @@ public class TestKDtreeSpacePartitioner extends BBoxDBTestEnvironment {
 		System.out.println("---> Get space partitioner - DONE");
 		final DistributionRegion rootNode = spacePartitioner.getRootNode();
 		System.out.println("---> Get root node - DONE");
-		Assert.assertEquals(0, rootNode.getRegionId());
-		
 		Assert.assertEquals(TEST_GROUP, rootNode.getDistributionGroupName());
 		
 		final DistributionRegionState stateForDistributionRegion1 = distributionRegionAdapter.getStateForDistributionRegion(rootNode);
@@ -223,8 +221,8 @@ public class TestKDtreeSpacePartitioner extends BBoxDBTestEnvironment {
 		final DistributionRegionState stateForDistributionRegion3 = distributionRegionAdapter.getStateForDistributionRegion(newDistributionGroup);
 		Assert.assertEquals(DistributionRegionState.SPLITTING, stateForDistributionRegion3);
 		
-		Assert.assertEquals(1, rootNode.getDirectChildren().get(0).getRegionId());
-		Assert.assertEquals(2, rootNode.getDirectChildren().get(1).getRegionId());
+		Assert.assertEquals(rootNode.getRegionId() + 1, rootNode.getDirectChildren().get(0).getRegionId());
+		Assert.assertEquals(rootNode.getRegionId() + 2, rootNode.getDirectChildren().get(1).getRegionId());
 		
 		// Delete children
 		System.out.println("---> Calling prepare merge");
@@ -264,9 +262,10 @@ public class TestKDtreeSpacePartitioner extends BBoxDBTestEnvironment {
 		Assert.assertEquals(10.0, firstChild.getConveringBox().getCoordinateHigh(0), DELTA);
 				
 		// Check region ids
-		Assert.assertEquals(0, distributionGroup2.getRegionId());
-		Assert.assertEquals(1, distributionGroup2.getDirectChildren().get(0).getRegionId());
-		Assert.assertEquals(2, distributionGroup2.getDirectChildren().get(1).getRegionId());
+		final long rootRegionId = distributionGroup1.getRegionId();
+		Assert.assertEquals(rootRegionId, distributionGroup2.getRegionId());
+		Assert.assertEquals(rootRegionId + 1, distributionGroup2.getDirectChildren().get(0).getRegionId());
+		Assert.assertEquals(rootRegionId + 2, distributionGroup2.getDirectChildren().get(1).getRegionId());
 	}
 	
 	/**

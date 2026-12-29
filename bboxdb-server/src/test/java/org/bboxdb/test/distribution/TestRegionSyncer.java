@@ -139,9 +139,8 @@ public class TestRegionSyncer extends BBoxDBTestEnvironment {
 		distributionRegionSyncer.unregisterCallback(level1Callback);
 		
 		Assert.assertTrue(root.getChildNumber(0).getChildNumber(0) != null);
-		Assert.assertEquals(0, root.getRegionId());
-		Assert.assertEquals(1, root.getChildNumber(0).getRegionId());
-		Assert.assertEquals(3, root.getChildNumber(0).getChildNumber(0).getRegionId());
+		Assert.assertEquals(root.getRegionId() + 1, root.getChildNumber(0).getRegionId());
+		Assert.assertEquals(root.getRegionId() + 3, root.getChildNumber(0).getChildNumber(0).getRegionId());
 		Assert.assertEquals(3, root.getAllChildren().size());
 		
 		Assert.assertEquals(0, root.getLevel());
@@ -154,9 +153,9 @@ public class TestRegionSyncer extends BBoxDBTestEnvironment {
 		final DistributionRegion root2 = distributionRegionSyncer.getRootNode();
 		
 		Assert.assertTrue(root2.getChildNumber(0).getChildNumber(0) != null);
-		Assert.assertEquals(0, root2.getRegionId());
-		Assert.assertEquals(1, root2.getChildNumber(0).getRegionId());
-		Assert.assertEquals(3, root2.getChildNumber(0).getChildNumber(0).getRegionId());
+		Assert.assertEquals(root.getRegionId(), root2.getRegionId());
+		Assert.assertEquals(root.getRegionId() + 1, root2.getChildNumber(0).getRegionId());
+		Assert.assertEquals(root.getRegionId() + 3, root2.getChildNumber(0).getChildNumber(0).getRegionId());
 		Assert.assertEquals(3, root2.getAllChildren().size());
 		
 		Assert.assertEquals(0, root2.getLevel());

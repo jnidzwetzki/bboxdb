@@ -206,6 +206,12 @@ public class DistributionRegionSyncer implements Watcher {
 			final long remoteVersion = NodeMutationHelper.getNodeMutationVersion(
 					zookeeperClient, nodePath, this, null);
 
+			if(isGroupRecreated()) {
+				logger.info("Group {} was recreated, region {} is removed", distributionGroupName, region.getRegionId());
+				notifyCallbacks(DistributionRegionEvent.REMOVED, region);
+				return;
+			}
+
 			final long localVersion = versions.getOrDefault(region, 0l);
 
 			// Update might be already read before the watcher was processed
@@ -232,6 +238,23 @@ public class DistributionRegionSyncer implements Watcher {
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			return;
+		}
+	}
+
+	/**
+	 * Was the group deleted and created again? In this case, zookeeper contains the regions
+	 * of the new group, and the regions of this syncer do not exist any more.
+	 * @return
+	 * @throws ZookeeperException
+	 */
+	private boolean isGroupRecreated() throws ZookeeperException {
+		final String rootPath = distributionGroupAdapter.getDistributionGroupRootElementPath(distributionGroupName);
+
+		try {
+			return distributionGroupAdapter.getRegionIdForPath(rootPath) != rootNode.getRegionId();
+		} catch (ZookeeperNotFoundException e) {
+			// Node is deleted, let the deletion callback remove the node
+			return false;
 		}
 	}
 
@@ -448,7 +471,10 @@ public class DistributionRegionSyncer implements Watcher {
 
 					final Hyperrectangle rootBoundingBox = distributionRegionAdapter.getBoundingBoxForPath(path);
 
-					rootNode = new DistributionRegion(distributionGroupName, rootBoundingBox);
+					final long regionId = distributionGroupAdapter.getRegionIdForPath(path);
+
+					rootNode = new DistributionRegion(distributionGroupName, 
+							DistributionRegion.ROOT_NODE_ROOT_POINTER, rootBoundingBox, regionId);
 					updateNodeIfNeeded(path, rootNode);
 				} else {
 					logger.info("Root node does not exist");

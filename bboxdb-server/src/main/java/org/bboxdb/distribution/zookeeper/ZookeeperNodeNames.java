@@ -50,6 +50,11 @@ public class ZookeeperNodeNames {
 	public static final String NAME_PREFIXQUEUE = "nameprefixqueue";
 
 	/**
+	 * Name of the node that contains the region id queues of all distribution groups
+	 */
+	public static final String NAME_REGION_IDS = "regionids";
+
+	/**
 	 * Name of the dimensions node
 	 */
 	public final static String NAME_DIMENSIONS = "dimensions";

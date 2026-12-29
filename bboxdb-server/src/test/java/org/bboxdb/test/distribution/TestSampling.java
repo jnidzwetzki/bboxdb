@@ -68,7 +68,7 @@ public class TestSampling extends BBoxDBTestEnvironment {
 	/**
 	 * The name of the test relation
 	 */
-	private final static TupleStoreName TEST_RELATION = new TupleStoreName(TEST_GROUP + "_relation3_0");
+	private final static TupleStoreName TEST_RELATION = new TupleStoreName(TEST_GROUP + "_relation3");
 	
 
 	@BeforeClass
@@ -113,14 +113,27 @@ public class TestSampling extends BBoxDBTestEnvironment {
 	}
 
 	/**
+	 * Get the table of the root region
+	 * @return
+	 * @throws BBoxDBException
+	 */
+	private TupleStoreName getLocalTable() throws BBoxDBException {
+		final DistributionRegion rootNode 
+			= SpacePartitionerCache.getInstance().getSpacePartitionerForGroupName(TEST_GROUP).getRootNode();
+		
+		return TEST_RELATION.cloneWithDifferntRegionId(rootNode.getRegionId());
+	}
+
+	/**
 	 * Create a dummy table
 	 * @throws StorageManagerException
 	 * @throws RejectedException
+	 * @throws BBoxDBException
 	 */
-	private void createDummyTable() throws StorageManagerException, RejectedException {
+	private void createDummyTable() throws StorageManagerException, RejectedException, BBoxDBException {
 		
 		final TupleStoreManager table 
-			= storageRegistry.createTable(TEST_RELATION, new TupleStoreConfiguration());
+			= storageRegistry.createTable(getLocalTable(), new TupleStoreConfiguration());
 		
 		for(int i = 0; i < 100; i++) {
 			table.put(new Tuple(Integer.toString(i), new Hyperrectangle(1d, 2d, 1d, 20d), "".getBytes()));
@@ -137,7 +150,7 @@ public class TestSampling extends BBoxDBTestEnvironment {
 	@Test(timeout=60000)
 	public void testSampling2() throws StorageManagerException, RejectedException, BBoxDBException {
 				
-		storageRegistry.createTable(TEST_RELATION, new TupleStoreConfiguration());
+		storageRegistry.createTable(getLocalTable(), new TupleStoreConfiguration());
 		
 		final DistributionRegion rootNode 
 			= SpacePartitionerCache.getInstance().getSpacePartitionerForGroupName(TEST_GROUP).getRootNode();

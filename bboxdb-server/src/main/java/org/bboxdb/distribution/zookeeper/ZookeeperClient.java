@@ -337,6 +337,14 @@ public final class ZookeeperClient implements BBoxDBService, AcquirableResource 
 		return getInstancesPath() + "/details";
 	}
 
+	/**
+	 * Get the path of the region id queues
+	 * @return
+	 */
+	public String getRegionIdsPath() {
+		return getInstancesPath() + "/" + ZookeeperNodeNames.NAME_REGION_IDS;
+	}
+
 	@Override
 	public String getServicename() {
 		return "Zookeeper Client";
