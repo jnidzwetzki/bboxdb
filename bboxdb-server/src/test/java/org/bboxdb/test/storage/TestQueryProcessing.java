@@ -18,6 +18,8 @@
 package org.bboxdb.test.storage;
 
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -35,6 +37,7 @@ import org.bboxdb.storage.entity.MultiTuple;
 import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreConfiguration;
 import org.bboxdb.storage.entity.TupleStoreName;
+import org.bboxdb.storage.tuplestore.ReadOnlyTupleStore;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManager;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManagerRegistry;
 import org.junit.AfterClass;
@@ -42,6 +45,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import com.google.common.collect.Lists;
 
@@ -92,6 +96,29 @@ public class TestQueryProcessing {
 
 		storageRegistry.deleteTable(TABLE_3);
 		storageRegistry.createTable(TABLE_3, new TupleStoreConfiguration());
+	}
+
+	/**
+	 * The table is closed while it is read, the reader returns null in this case
+	 */
+	@Test(timeout=60000)
+	public void testReadFromClosedTable() throws IOException {
+		final ReadOnlyTupleStore tupleStore = Mockito.mock(ReadOnlyTupleStore.class);
+		Mockito.when(tupleStore.acquire()).thenReturn(true);
+		Mockito.when(tupleStore.iterator()).thenReturn(Collections.<Tuple>singletonList(null).iterator());
+
+		final TupleStoreManager tupleStoreManager = Mockito.mock(TupleStoreManager.class);
+		Mockito.when(tupleStoreManager.getTupleStoreName()).thenReturn(TABLE_1);
+		Mockito.when(tupleStoreManager.getAllTupleStorages()).thenReturn(Arrays.asList(tupleStore));
+
+		final Operator operator = new FullTablescanOperator(tupleStoreManager);
+		final Iterator<MultiTuple> iterator = operator.iterator();
+
+		final IllegalStateException exception = Assert.assertThrows(IllegalStateException.class, 
+				() -> iterator.hasNext());
+		Assert.assertTrue(exception.getCause() instanceof StorageManagerException);
+
+		operator.close();
 	}
 
 	/**

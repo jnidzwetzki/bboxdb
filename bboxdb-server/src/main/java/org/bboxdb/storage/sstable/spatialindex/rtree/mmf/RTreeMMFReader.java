@@ -60,7 +60,7 @@ public class RTreeMMFReader extends AbstractRTreeReader {
 	private final static Logger logger = LoggerFactory.getLogger(RTreeMMFReader.class);
 
 	@Override
-	public void readFromFile(final RandomAccessFile randomAccessFile) 
+	public synchronized void readFromFile(final RandomAccessFile randomAccessFile) 
 			throws StorageManagerException, InterruptedException {
 		
 		try {
@@ -78,8 +78,12 @@ public class RTreeMMFReader extends AbstractRTreeReader {
 		}
 	}
 
+	/**
+	 * Close the reader. The method is synchronized, the memory must not be 
+	 * unmapped while it is read by a query.
+	 */
 	@Override
-	public void close() {
+	public synchronized void close() {
 		
 		if(memory != null) {
 			UnsafeMemoryHelper.unmapMemory(memory);
@@ -99,6 +103,10 @@ public class RTreeMMFReader extends AbstractRTreeReader {
 	@Override
 	public synchronized List<SpatialIndexEntry> getEntriesForRegion(final Hyperrectangle boundingBox) 
 			throws StorageManagerException {
+		
+		if(memory == null) {
+			throw new StorageManagerException("Unable to read the spatial index, the index is closed");
+		}
 		
 		final List<SpatialIndexEntry> resultList = new ArrayList<>();
 		final Queue<Integer> readTasks = new LinkedTransferQueue<>();

@@ -93,6 +93,12 @@ public abstract class AbstractTablescanOperator implements Operator {
 
 				final Tuple possibleTuple = activeIterator.next();
 				
+				// The storages are closed by a shutdown (e.g., the region was split)
+				if(possibleTuple == null) {
+					throw new StorageManagerException("Unable to read the next tuple, table " 
+							+ tupleStoreName.getFullname() + " is closed");
+				}
+				
 				final String key = possibleTuple.getKey();
 				
 				if(! seenTuples.contains(key)) {

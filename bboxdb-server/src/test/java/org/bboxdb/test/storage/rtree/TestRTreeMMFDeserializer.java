@@ -17,14 +17,75 @@
  *******************************************************************************/
 package org.bboxdb.test.storage.rtree;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+
+import org.bboxdb.commons.math.Hyperrectangle;
+import org.bboxdb.storage.StorageManagerException;
+import org.bboxdb.storage.sstable.spatialindex.SpatialIndexBuilder;
 import org.bboxdb.storage.sstable.spatialindex.rtree.AbstractRTreeReader;
+import org.bboxdb.storage.sstable.spatialindex.rtree.RTreeBuilder;
 import org.bboxdb.storage.sstable.spatialindex.rtree.mmf.RTreeMMFReader;
+import org.junit.Assert;
+import org.junit.Test;
 
 public class TestRTreeMMFDeserializer extends TestRTreeMemoryDeserializer {
 
 	@Override
 	protected AbstractRTreeReader getRTreeReader() {
 		return new RTreeMMFReader();
+	}
+
+	/**
+	 * The index is closed while it is read, the reader has to notice this
+	 */
+	@Test(timeout=60000)
+	public void testCloseDuringRead() throws Exception {
+		final SpatialIndexBuilder index = new RTreeBuilder();
+		index.bulkInsert(RTreeTestHelper.generateRandomTupleList(1, 1000));
+
+		final File tempFile = File.createTempFile("rtree-", "-test");
+		tempFile.deleteOnExit();
+
+		try(final RandomAccessFile raf = new RandomAccessFile(tempFile, "rw")) {
+			index.writeToFile(raf);
+		}
+
+		for(int i = 0; i < 20; i++) {
+			assertReadFailsAfterClose(tempFile);
+		}
+	}
+
+	/**
+	 * Read the index until it is closed
+	 */
+	private void assertReadFailsAfterClose(final File file) 
+			throws StorageManagerException, IOException, InterruptedException, ExecutionException {
+
+		final AbstractRTreeReader reader = getRTreeReader();
+
+		try(final RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+			reader.readFromFile(raf);
+		}
+
+		final CountDownLatch readStarted = new CountDownLatch(1);
+
+		final CompletableFuture<Void> readResult = CompletableFuture.runAsync(() -> {
+			Assert.assertThrows(StorageManagerException.class, () -> {
+				while(true) {
+					Assert.assertEquals(1000, reader.getEntriesForRegion(Hyperrectangle.FULL_SPACE).size());
+					readStarted.countDown();
+				}
+			});
+		});
+
+		readStarted.await();
+		reader.close();
+		readResult.get();
 	}
 
 }
