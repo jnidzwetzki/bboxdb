@@ -29,3 +29,35 @@ jobs:
         uses: codecov/codecov-action@v7
         with:
            verbose: true
+
+  stress-test:
+    runs-on: ubuntu-latest
+    name: Stress test (split and merge)
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-package: jdk
+          java-version: 17
+          cache: 'maven'
+      - name: Split and merge regions while clients are working
+        timeout-minutes: 15
+        run: >
+          mvn -B -pl bboxdb-commons,bboxdb-server test
+          -Dtest=StressTestRegions
+          -Dsurefire.failIfNoSpecifiedTests=false
+          -Dbboxdb.stress.regions=32
+          -Dbboxdb.stress.seconds=45
+          -Dbboxdb.stress.dir=${{ runner.temp }}/stress
+      - name: Upload the server logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: stress-test-logs
+          path: ${{ runner.temp }}/stress/node*/server.log
+          if-no-files-found: ignore
