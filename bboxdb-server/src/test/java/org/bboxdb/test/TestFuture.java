@@ -17,6 +17,7 @@
  *******************************************************************************/
 package org.bboxdb.test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -282,6 +283,53 @@ public class TestFuture {
 		Assert.assertFalse(future.isFailed());
 		Assert.assertEquals(0, errorCalls.get());
 		Assert.assertEquals(1, successCalls.get());
+	}
+	
+	/**
+	 * The failure callback is only called once, even if several futures fail
+	 */
+	@Test(timeout=60000)
+	public void testCallbacksOfFailedOperation1() throws InterruptedException {
+		assertOnlyOneFailureCallback(FutureRetryPolicy.RETRY_POLICY_NONE, 
+				getFailingNetworkFuture(), getFailingNetworkFuture(), getFailingNetworkFuture());
+		assertOnlyOneFailureCallback(FutureRetryPolicy.RETRY_POLICY_ONE_FUTURE, 
+				getFailingNetworkFuture(), getFailingNetworkFuture());
+		assertOnlyOneFailureCallback(FutureRetryPolicy.RETRY_POLICY_ALL_FUTURES, 
+				getFailingNetworkFuture(), getFailingNetworkFuture());
+	}
+	
+	/**
+	 * The success callback is not called when only some of the futures are successful
+	 */
+	@Test(timeout=60000)
+	public void testCallbacksOfFailedOperation2() throws InterruptedException {
+		assertOnlyOneFailureCallback(FutureRetryPolicy.RETRY_POLICY_NONE, 
+				getFailingNetworkFuture(), getReadyNetworkFuture());
+		assertOnlyOneFailureCallback(FutureRetryPolicy.RETRY_POLICY_NONE, 
+				getReadyNetworkFuture(), getFailingNetworkFuture());
+	}
+	
+	/**
+	 * Execute the futures and check the callbacks
+	 */
+	private static void assertOnlyOneFailureCallback(final FutureRetryPolicy retryPolicy, 
+			final NetworkOperationFuture... futures) throws InterruptedException {
+		
+		final AtomicInteger successCalls = new AtomicInteger(0);
+		final AtomicInteger errorCalls = new AtomicInteger(0);
+		final List<Consumer<OperationFuture>> successCallbacks = new ArrayList<>();
+		final List<Consumer<OperationFuture>> failureCallbacks = new ArrayList<>();
+		successCallbacks.add(f -> successCalls.incrementAndGet());
+		failureCallbacks.add(f -> errorCalls.incrementAndGet());
+		
+		final OperationFutureImpl<Boolean> future = new OperationFutureImpl<>(() -> Arrays.asList(futures), 
+				retryPolicy, successCallbacks, failureCallbacks);
+		
+		future.waitForCompletion();
+		
+		Assert.assertTrue(future.isFailed());
+		Assert.assertEquals(1, errorCalls.get());
+		Assert.assertEquals(0, successCalls.get());
 	}
 	
 	/**

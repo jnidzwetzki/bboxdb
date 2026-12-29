@@ -186,8 +186,13 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 
 		if (allDone) {
 			
-			if(networkOperationFuture != null && ! networkOperationFuture.isFailed()) {
-				runSuccessCallbacks();
+			// The result is known when all futures are done
+			if(networkOperationFuture != null) {
+				if(isFailed()) {
+					runFailureCallbacks();
+				} else {
+					runSuccessCallbacks();
+				}
 			}
 			
 			readyLatch.countDown();
@@ -198,16 +203,53 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 	 * Run the complete callbacks
 	 */
 	public void runSuccessCallbacks() {
-		successCallbacksRun.set(true);
-		successCallbacks.forEach(c -> c.accept(this));
+		runCallbacks(successCallbacks, successCallbacksRun);
 	}
 	
 	/**
 	 * Run the failure callbacks
 	 */
 	public void runFailureCallbacks() {
-		failureCallbacksRun.set(true);
-		failureCallbacks.forEach(c -> c.accept(this));
+		runCallbacks(failureCallbacks, failureCallbacksRun);
+	}
+	
+	/**
+	 * Run the callbacks, each callback is only called once
+	 * @param callbacks
+	 * @param callbacksRun
+	 */
+	private void runCallbacks(final List<Consumer<OperationFuture>> callbacks, final AtomicBoolean callbacksRun) {
+		final List<Consumer<OperationFuture>> callbacksToRun;
+		
+		synchronized (callbacks) {
+			if(! callbacksRun.compareAndSet(false, true)) {
+				return;
+			}
+			
+			callbacksToRun = new ArrayList<>(callbacks);
+		}
+		
+		callbacksToRun.forEach(c -> c.accept(this));
+	}
+	
+	/**
+	 * Add the callback, a late callback is called immediately
+	 * @param consumer
+	 * @param callbacks
+	 * @param callbacksRun
+	 */
+	private void addCallback(final Consumer<OperationFuture> consumer, 
+			final List<Consumer<OperationFuture>> callbacks, final AtomicBoolean callbacksRun) {
+		
+		synchronized (callbacks) {
+			callbacks.add(consumer);
+			
+			if(! callbacksRun.get()) {
+				return;
+			}
+		}
+		
+		consumer.accept(this);
 	}
 	
 	/**
@@ -222,12 +264,7 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 	 * @param consumer
 	 */
 	public void addSuccessCallbackConsumer(final Consumer<OperationFuture> consumer) {
-		successCallbacks.add(consumer);
-		
-		// Run late callback immediately
-		if(successCallbacksRun.get()) {
-			consumer.accept(this);
-		}
+		addCallback(consumer, successCallbacks, successCallbacksRun);
 	}
 	
 	/**
@@ -235,12 +272,7 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 	 * @param consumer
 	 */
 	public void addFailureCallbackConsumer(final Consumer<OperationFuture> consumer) {
-		failureCallbacks.add(consumer);
-		
-		// Run late callback immediately
-		if(failureCallbacksRun.get()) {
-			consumer.accept(this);
-		}
+		addCallback(consumer, failureCallbacks, failureCallbacksRun);
 	}
 	
 	/**
@@ -462,12 +494,10 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 		if (!future.getConnection().isConnected()) {
 			logger.debug("Unable to retry future, because connection failed [connection={}, state={}]",
 					future.getConnection().getConnectionName(), future.getConnection().getConnectionState());
-			runFailureCallbacks();
 			return false;
 		}
 
 		if (retryPolicy == FutureRetryPolicy.RETRY_POLICY_NONE) {
-			runFailureCallbacks();
 			return false;
 		}
 
@@ -491,7 +521,6 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 	private boolean handleOneFutureRetry(final NetworkOperationFuture future) {
 		
 		if (future.getExecutions() > future.getTotalRetries()) {
-			runFailureCallbacks();
 			return false;
 		}
 
@@ -532,7 +561,6 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 		}
 
 		if (globalRetryCounter >= futures.get(0).getTotalRetries()) {
-			runFailureCallbacks();
 			return false;
 		}
 
