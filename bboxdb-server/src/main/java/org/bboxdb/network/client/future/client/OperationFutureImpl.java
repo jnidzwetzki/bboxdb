@@ -72,6 +72,11 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 	private int globalRetryCounter = 0;
 
 	/**
+	 * Is the next execution already scheduled?
+	 */
+	private volatile boolean retryScheduled = false;
+
+	/**
 	 * The future supplier
 	 */
 	private Supplier<List<NetworkOperationFuture>> futureSupplier;
@@ -140,6 +145,7 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 
 		// Get futures from supplier
 		futures = futureSupplier.get();
+		retryScheduled = false;
 
 		// Set callbacks
 		futures.forEach(f -> f.setErrorCallback(this));
@@ -520,6 +526,11 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 	 */
 	private boolean handleAllFutureRetry(final NetworkOperationFuture future) {
 		
+		// Several futures of one execution can fail, all of them are retried by the same execution
+		if (retryScheduled) {
+			return true;
+		}
+
 		if (globalRetryCounter >= futures.get(0).getTotalRetries()) {
 			runFailureCallbacks();
 			return false;
@@ -530,6 +541,7 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 		}
 
 		globalRetryCounter++;
+		retryScheduled = true;
 
 		final Runnable futureTask = () -> {
 			

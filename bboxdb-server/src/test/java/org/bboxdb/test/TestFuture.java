@@ -206,6 +206,43 @@ public class TestFuture {
 		Assert.assertTrue(executions1 == totalRetries || executions2 == totalRetries);
 	}
 
+	/**
+	 * Two futures of the first execution fail. The futures have to be executed only once again, 
+	 * and the second execution must not be canceled by another one.
+	 */
+	@Test(timeout=60000)
+	public void testAllRetryTwoFailures() throws InterruptedException {
+		final AtomicInteger executions = new AtomicInteger();
+		final NetworkOperationFutureImpl runningFuture = new NetworkOperationFutureImpl(
+				BBoxDBTestHelper.MOCKED_CONNECTION, () -> null) {
+
+			@Override
+			public void execute() {
+				// The result is received later
+			}
+		};
+
+		final Supplier<List<NetworkOperationFuture>> supplier = () -> {
+			if(executions.incrementAndGet() == 1) {
+				return Arrays.asList(getFailingNetworkFuture(), getFailingNetworkFuture());
+			}
+
+			return Arrays.asList(runningFuture);
+		};
+
+		final OperationFutureImpl<Boolean> future = new OperationFutureImpl<>(supplier,
+				FutureRetryPolicy.RETRY_POLICY_ALL_FUTURES);
+
+		// A further execution would be started 200 ms after the failures
+		Thread.sleep(1000);
+		Assert.assertEquals(2, executions.get());
+		Assert.assertEquals(2, future.getNeededExecutions());
+
+		runningFuture.fireCompleteEvent();
+		future.waitForCompletion();
+		Assert.assertFalse(future.isFailed());
+	}
+
 	@Test(timeout=60000)
 	public void testAllSuccess() throws InterruptedException {
 		final NetworkOperationFutureImpl networkFuture = getReadyNetworkFuture();
