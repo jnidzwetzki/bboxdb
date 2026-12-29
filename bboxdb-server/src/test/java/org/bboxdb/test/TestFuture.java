@@ -19,12 +19,14 @@ package org.bboxdb.test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import org.bboxdb.commons.StacktraceHelper;
+import org.bboxdb.network.client.future.client.EmptyResultFuture;
 import org.bboxdb.network.client.future.client.FutureRetryPolicy;
 import org.bboxdb.network.client.future.client.OperationFuture;
 import org.bboxdb.network.client.future.client.OperationFutureImpl;
@@ -46,6 +48,11 @@ public class TestFuture {
 	 * The message of the exception that is thrown by a retry
 	 */
 	private final static String RETRY_ERROR = "Exception in retry";
+	
+	/**
+	 * The result of a successful operation
+	 */
+	private final static String RESULT = "result";
 	
 	@Test(timeout=60000)
 	public void testNoRetry1() throws InterruptedException {
@@ -393,6 +400,62 @@ public class TestFuture {
 		
 		Assert.assertFalse(future.isFailed());
 		Assert.assertEquals(0, errorCalls.get());
+	}
+	
+	/**
+	 * The result is requested before the operation is executed again
+	 */
+	@Test(timeout=60000)
+	public void testGetDuringRetry() throws InterruptedException {
+		final OperationFutureImpl<String> future = new OperationFutureImpl<>(getSupplierWithOneFailure());
+		Assert.assertEquals(RESULT, future.get(0));
+		Assert.assertEquals(2, future.getNeededExecutions());
+		
+		final EmptyResultFuture emptyResultFuture = new EmptyResultFuture(getSupplierWithOneFailure());
+		Assert.assertTrue(emptyResultFuture.get(0));
+		
+		// All executions fail
+		final EmptyResultFuture failedFuture = new EmptyResultFuture(
+				() -> Arrays.asList(getFailingNetworkFuture()));
+		Assert.assertFalse(failedFuture.get(0));
+	}
+	
+	/**
+	 * The result can be accessed by the callbacks
+	 */
+	@Test(timeout=60000)
+	public void testGetInCallback() throws InterruptedException {
+		final List<String> results = Collections.synchronizedList(new ArrayList<>());
+		final List<Consumer<OperationFuture>> callbacks = Arrays.asList(f -> {
+			try {
+				results.add((String) ((OperationFutureImpl<?>) f).get(0));
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+		});
+		
+		final OperationFutureImpl<String> future = new OperationFutureImpl<>(getSupplierWithOneFailure(), 
+				FutureRetryPolicy.RETRY_POLICY_ALL_FUTURES, callbacks, new ArrayList<>());
+		
+		future.waitForCompletion();
+		Assert.assertEquals(Arrays.asList(RESULT), results);
+	}
+	
+	/**
+	 * Only the first execution of the operation fails
+	 */
+	private static Supplier<List<NetworkOperationFuture>> getSupplierWithOneFailure() {
+		final AtomicInteger executions = new AtomicInteger();
+		
+		return () -> {
+			if(executions.incrementAndGet() == 1) {
+				return Arrays.asList(getFailingNetworkFuture());
+			}
+			
+			final NetworkOperationFuture readyFuture = getReadyNetworkFuture();
+			readyFuture.setOperationResult(RESULT);
+			return Arrays.asList(readyFuture);
+		};
 	}
 	
 	/**

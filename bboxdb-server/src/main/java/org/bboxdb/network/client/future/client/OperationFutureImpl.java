@@ -66,6 +66,12 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 	protected final CountDownLatch readyLatch = new CountDownLatch(1);
 
 	/**
+	 * The result latch, the result is known and the operation is not executed again. In 
+	 * contrast to the ready latch, the callbacks might not be processed at this time.
+	 */
+	private final CountDownLatch resultLatch = new CountDownLatch(1);
+
+	/**
 	 * The retry counter
 	 * 
 	 * @param future
@@ -186,6 +192,9 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 		}
 
 		if (allDone) {
+			
+			// The callbacks can access the result
+			resultLatch.countDown();
 			
 			// The result is known when all futures are done
 			try {
@@ -386,9 +395,22 @@ public class OperationFutureImpl<T> implements OperationFuture, FutureErrorCallb
 	 */
 	@SuppressWarnings("unchecked")
 	public T get(final int resultId) throws InterruptedException {
+		return (T) waitForResult(resultId);
+	}
+
+	/**
+	 * Wait until the result is known. The futures are replaced when the operation is executed 
+	 * again, so they must not be accessed before.
+	 * 
+	 * @param resultId
+	 * @return
+	 * @throws InterruptedException
+	 */
+	protected Object waitForResult(final int resultId) throws InterruptedException {
+		resultLatch.await();
 		checkFutureSize(resultId);
 
-		return (T) futures.get(resultId).get(true);
+		return futures.get(resultId).get(true);
 	}
 
 	/*
