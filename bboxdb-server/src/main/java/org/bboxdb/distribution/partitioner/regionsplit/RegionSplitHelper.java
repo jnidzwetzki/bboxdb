@@ -25,6 +25,7 @@ import org.bboxdb.distribution.partitioner.DistributionRegionState;
 import org.bboxdb.distribution.partitioner.SpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
 import org.bboxdb.distribution.region.DistributionRegion;
+import org.bboxdb.distribution.region.DistributionRegionHelper;
 import org.bboxdb.distribution.zookeeper.ZookeeperException;
 import org.bboxdb.distribution.zookeeper.ZookeeperNotFoundException;
 import org.bboxdb.misc.BBoxDBException;
@@ -109,7 +110,8 @@ public class RegionSplitHelper {
 			return true;
 		}
 		
-		return region.getParent().getState() == DistributionRegionState.SPLIT;
+		return region.getParent().getState() == DistributionRegionState.SPLIT
+				&& ! DistributionRegionHelper.getTopmostUnsplitAncestor(region).isPresent();
 	}
 
 	/**

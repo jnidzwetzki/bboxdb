@@ -33,6 +33,7 @@ import org.bboxdb.distribution.zookeeper.ZookeeperException;
 import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.packets.PacketEncodeException;
 import org.bboxdb.network.packets.response.ErrorResponse;
+import org.bboxdb.network.routing.DistributionRegionHandlingFlag;
 import org.bboxdb.network.routing.RoutingHeader;
 import org.bboxdb.network.server.connection.ClientConnectionHandler;
 import org.bboxdb.storage.StorageManagerException;
@@ -130,6 +131,24 @@ public class QueryHelper {
 	 */
 	public static boolean isRoutedQuery(final RoutingHeader routingHeader) {
 		return routingHeader.isRoutedPackage() && routingHeader.getHopCount() > 0;
+	}
+
+	/**
+	 * Get the regions that are read, even if other regions are used instead of them
+	 * @param routingHeader
+	 * @return
+	 */
+	public static Set<Long> getUnusedRegions(final RoutingHeader routingHeader) {
+		
+		if(! isRoutedQuery(routingHeader)) {
+			return new HashSet<>();
+		}
+		
+		return routingHeader.getRoutingHop().getDistributionRegions().entrySet()
+				.stream()
+				.filter(e -> e.getValue().contains(DistributionRegionHandlingFlag.UNUSED_REGION_READ))
+				.map(e -> e.getKey())
+				.collect(Collectors.toSet());
 	}
 
 	/**

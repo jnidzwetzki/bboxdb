@@ -35,6 +35,9 @@ import org.bboxdb.distribution.partitioner.DynamicgridSpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
 import org.bboxdb.distribution.partitioner.SpacePartitionerHelper;
 import org.bboxdb.distribution.partitioner.StaticgridSpacePartitioner;
+import org.bboxdb.distribution.partitioner.regionsplit.RangeQueryExecutor;
+import org.bboxdb.distribution.partitioner.regionsplit.RangeQueryExecutor.ExecutionPolicy;
+import org.bboxdb.distribution.partitioner.regionsplit.RangeQueryExecutor.RegionReadMode;
 import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClient;
@@ -53,6 +56,7 @@ import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreConfiguration;
+import org.bboxdb.storage.entity.TupleStoreName;
 import org.bboxdb.storage.util.EnvironmentHelper;
 import org.bboxdb.test.distribution.RedistributionTestHelper;
 import org.junit.AfterClass;
@@ -60,6 +64,8 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
 public class TestBBoxDBCluster extends BBoxDBTestEnvironment {
 
@@ -272,6 +278,74 @@ public class TestBBoxDBCluster extends BBoxDBTestEnvironment {
 
 		System.out.println("=== End cluster testUpdateWithBBoxIndex");
 		disconnect(bboxdbClient);
+	}
+
+	/**
+	 * The split of the root region is reverted, but the new regions still exist. The server has 
+	 * to move the data into the root region.
+	 */
+	@Test(timeout=60000)
+	public void testUnusedRegions() throws Exception {
+		System.out.println("=== Running cluster testUnusedRegions");
+
+		final BBoxDB bboxdbClient = EnvironmentHelper.connectToServer();
+		final String table = DISTRIBUTION_GROUP + "_unusedregions";
+		waitForSuccess(bboxdbClient.createTable(table, new TupleStoreConfiguration()));
+
+		splitRootRegion();
+
+		waitForSuccess(bboxdbClient.put(table, new Tuple("left", new Hyperrectangle(1d, 2d, 1d, 2d), "abc".getBytes())));
+		waitForSuccess(bboxdbClient.put(table, new Tuple("right", new Hyperrectangle(80d, 81d, 1d, 2d), "abc".getBytes())));
+
+		final DistributionRegion root = SpacePartitionerCache.getInstance()
+				.getSpacePartitionerForGroupName(DISTRIBUTION_GROUP).getRootNode();
+		final Hyperrectangle box = new Hyperrectangle(0d, 100d, 0d, 100d);
+
+		// Now, only the root region is read
+		setStateAndWait(root, DistributionRegionState.ACTIVE_FULL);
+		Assert.assertEquals(Set.of(), getKeys(bboxdbClient.queryRectangle(table, box, new ArrayList<>())));
+		Assert.assertEquals(Set.of("left"), readRegionByNetwork(table, root.getChildNumber(0)));
+		Assert.assertEquals(Set.of("right"), readRegionByNetwork(table, root.getChildNumber(1)));
+
+		setStateAndWait(root, DistributionRegionState.ACTIVE);
+		waitUntil(() -> root.isLeafRegion() && root.getState() == DistributionRegionState.ACTIVE);
+		Assert.assertEquals(Set.of("left", "right"), getKeys(bboxdbClient.queryRectangle(table, box, new ArrayList<>())));
+
+		System.out.println("=== End cluster testUnusedRegions");
+		disconnect(bboxdbClient);
+	}
+
+	/**
+	 * Change the state of the region
+	 */
+	private static void setStateAndWait(final DistributionRegion region, final DistributionRegionState state) 
+			throws Exception {
+
+		ZookeeperClientFactory.getZookeeperClient().getDistributionRegionAdapter()
+				.setStateForDistributionRegion(region, state);
+
+		while(region.getState() != state) {
+			Thread.sleep(10);
+		}
+	}
+
+	/**
+	 * Read the region like another node
+	 */
+	private static Set<String> readRegionByNetwork(final String table, final DistributionRegion region) throws Exception {
+		final Set<String> keys = new HashSet<>();
+
+		final RangeQueryExecutor executor = new RangeQueryExecutor(new TupleStoreName(table), 
+				region.getConveringBox(), t -> keys.add(t.getKey()), null, ExecutionPolicy.NETWORK_ONLY);
+
+		try(final MockedStatic<ZookeeperClientFactory> factory 
+				= Mockito.mockStatic(ZookeeperClientFactory.class, Mockito.CALLS_REAL_METHODS)) {
+
+			factory.when(ZookeeperClientFactory::getLocalInstanceName).thenReturn(new BBoxDBInstance("localhost:10000"));
+			executor.performRegionRead(region, RegionReadMode.UNUSED_REGION);
+		}
+
+		return keys;
 	}
 
 	/**

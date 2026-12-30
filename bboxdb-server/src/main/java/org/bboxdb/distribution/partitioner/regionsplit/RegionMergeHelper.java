@@ -29,6 +29,7 @@ import org.bboxdb.distribution.partitioner.DistributionRegionState;
 import org.bboxdb.distribution.partitioner.SpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
 import org.bboxdb.distribution.region.DistributionRegion;
+import org.bboxdb.distribution.region.DistributionRegionHelper;
 import org.bboxdb.distribution.zookeeper.DistributionRegionAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.distribution.zookeeper.ZookeeperException;
@@ -172,6 +173,11 @@ public class RegionMergeHelper {
 	 * @return
 	 */
 	public static boolean isMergingSupported(final DistributionRegion region) {
+
+		if(DistributionRegionHelper.getTopmostUnsplitAncestor(region).isPresent()) {
+			logger.debug("Merging for region {} is not supported (region above is not split)", region);
+			return false;
+		}
 
 		if(! isMergingByZookeeperAllowed(region)) {
 			logger.debug("Merging for region {} is not supported (Zookeeper)", region);

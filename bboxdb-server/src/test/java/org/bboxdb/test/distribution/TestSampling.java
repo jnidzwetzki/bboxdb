@@ -44,6 +44,7 @@ import org.bboxdb.storage.entity.TupleStoreConfiguration;
 import org.bboxdb.storage.entity.TupleStoreName;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManager;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManagerRegistry;
+import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.BeforeClass;
@@ -78,6 +79,14 @@ public class TestSampling extends BBoxDBTestEnvironment {
 			= ZookeeperClientFactory.getZookeeperClient().getDistributionGroupAdapter();
 		storageRegistry = new TupleStoreManagerRegistry();
 		storageRegistry.init();
+	}
+
+	/**
+	 * The service threads of the registry would modify the regions of other tests
+	 */
+	@AfterClass
+	public static void afterClass() {
+		storageRegistry.shutdown();
 	}
 	
 	@Before

@@ -37,7 +37,13 @@ public enum DistributionRegionHandlingFlag {
 	 * The data of the region is read to merge it into another region. Regular writes to the 
 	 * region have to be rejected from now on, they would be missing in the merged region.
 	 */
-	REDISTRIBUTION_READ(1<<2);
+	REDISTRIBUTION_READ(1<<2),
+	
+	/**
+	 * The data of a region that is left over by a failed split or merge is read. Other regions 
+	 * are used instead of this region, so the region could be incomplete.
+	 */
+	UNUSED_REGION_READ(1<<3);
 	
     private final int statusFlagValue;
 	

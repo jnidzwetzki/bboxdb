@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.bboxdb.commons.CloseableHelper;
@@ -106,6 +107,11 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 	private final boolean routedQuery;
 
 	/**
+	 * The requested regions that could be incomplete
+	 */
+	private final Set<Long> unusedRegions;
+
+	/**
 	 * The lock for the active operator
 	 */
 	private final ReentrantLock operatorLock = new ReentrantLock();
@@ -132,6 +138,7 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 		this.querySequence = querySequence;
 		this.requestTables = requestTables;
 		this.routedQuery = QueryHelper.isRoutedQuery(routingHeader);
+		this.unusedRegions = QueryHelper.getUnusedRegions(routingHeader);
 		this.localTables = new HashMap<TupleStoreName, List<TupleStoreName>>();
 
 		determineLocalTables(requestTables, routingHeader);
@@ -301,7 +308,7 @@ public final class StreamClientQuery implements Closeable, ClientQuery {
 			for(final TupleStoreName tupleStoreName : requestTables) {
 				final TupleStoreName sstableName = localTables.get(tupleStoreName).remove(0);
 
-				if(routedQuery) {
+				if(routedQuery && ! unusedRegions.contains(sstableName.getRegionId().getAsLong())) {
 					QueryHelper.checkRegionIsComplete(sstableName);
 				}
 

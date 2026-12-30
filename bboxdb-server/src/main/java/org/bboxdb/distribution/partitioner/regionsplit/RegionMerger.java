@@ -18,13 +18,10 @@
 package org.bboxdb.distribution.partitioner.regionsplit;
 
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 
-import org.bboxdb.commons.math.Hyperrectangle;
 import org.bboxdb.distribution.partitioner.SpacePartitioner;
 import org.bboxdb.distribution.partitioner.SpacePartitionerCache;
-import org.bboxdb.distribution.partitioner.regionsplit.RangeQueryExecutor.ExecutionPolicy;
+import org.bboxdb.distribution.partitioner.regionsplit.RangeQueryExecutor.RegionReadMode;
 import org.bboxdb.distribution.partitioner.regionsplit.tuplesink.TupleRedistributor;
 import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.region.DistributionRegionIdMapper;
@@ -33,8 +30,6 @@ import org.bboxdb.distribution.zookeeper.TupleStoreAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.server.query.QueryHelper;
-import org.bboxdb.storage.StorageManagerException;
-import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreName;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManagerRegistry;
 import org.slf4j.Logger;
@@ -169,7 +164,8 @@ public final class RegionMerger {
 			tupleRedistributor.registerRegion(destination);
 
 			for(final DistributionRegion childRegion : source) {
-				mergeDataFromChildRegion(destination.getConveringBox(), localName, tupleRedistributor, childRegion);					
+				RegionCopyHelper.copyRegion(registry, localName, destination.getConveringBox(), childRegion, 
+						RegionReadMode.REDISTRIBUTION, tupleRedistributor);
 			}
 			
 			// The child regions are deleted after the merge, ensure that all data is stored
@@ -179,53 +175,4 @@ public final class RegionMerger {
 					localName, tupleRedistributor.getStatistics());
 		}
 	}
-
-	/**
-	 * Merge the data from the given child region
-	 * 
-	 * @param region
-	 * @param tupleStoreName
-	 * @param tupleRedistributor
-	 * @param childRegion
-	 * @throws StorageManagerException
-	 */
-	private void mergeDataFromChildRegion(final Hyperrectangle queryBox, 
-			final TupleStoreName tupleStoreName, final TupleRedistributor tupleRedistributor, 
-			final DistributionRegion childRegion) throws StorageManagerException {
-
-		// The consumer can not throw checked exceptions, so the first error is stored
-		final AtomicReference<StorageManagerException> redistributeError = new AtomicReference<>();
-		
-		try {
-			final Consumer<Tuple> tupleConsumer = (t) -> {
-				
-				// The merge has already failed, ignore the remaining tuples
-				if(redistributeError.get() != null) {
-					return;
-				}
-				
-				try {
-					tupleRedistributor.redistributeTuple(t);
-				} catch (StorageManagerException e) {
-					redistributeError.set(e);
-				}
-			};
-			
-			final RangeQueryExecutor rangeQueryExecutor = new RangeQueryExecutor(tupleStoreName, 
-					queryBox, tupleConsumer, registry, ExecutionPolicy.ALL);
-
-			rangeQueryExecutor.performRedistributionRead(childRegion);
-			
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new StorageManagerException(e);
-		} catch (Exception e) {
-			throw new StorageManagerException(e);
-		}
-		
-		if(redistributeError.get() != null) {
-			throw redistributeError.get();
-		}
-	}
-
 }

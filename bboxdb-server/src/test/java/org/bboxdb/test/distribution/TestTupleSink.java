@@ -46,6 +46,7 @@ import org.bboxdb.storage.entity.Tuple;
 import org.bboxdb.storage.entity.TupleStoreConfiguration;
 import org.bboxdb.storage.entity.TupleStoreName;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManagerRegistry;
+import org.junit.After;
 import org.junit.Assert;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -73,7 +74,11 @@ public class TestTupleSink extends BBoxDBTestEnvironment {
 	 */
 	private static TupleStoreAdapter tupleStoreAdapter;
 
-	
+	/**
+	 * The storage registry of the test
+	 */
+	private TupleStoreManagerRegistry tupleStoreManagerRegistry;
+
 	@BeforeClass
 	public static void before() throws ZookeeperException, BBoxDBException, ResourceAllocationException {
 		distributionGroupZookeeperAdapter = ZookeeperClientFactory.getZookeeperClient().getDistributionGroupAdapter();
@@ -87,6 +92,16 @@ public class TestTupleSink extends BBoxDBTestEnvironment {
 		
 		distributionGroupZookeeperAdapter.deleteDistributionGroup(TEST_GROUP);
 		distributionGroupZookeeperAdapter.createDistributionGroup(TEST_GROUP, configuration); 
+	}
+
+	/**
+	 * The service threads of the registry would modify the regions of other tests
+	 */
+	@After
+	public void after() {
+		if(tupleStoreManagerRegistry != null) {
+			tupleStoreManagerRegistry.shutdown();
+		}
 	}
 	
 	/**
@@ -128,7 +143,7 @@ public class TestTupleSink extends BBoxDBTestEnvironment {
 	 */
 	protected TupleRedistributor createTupleRedistributor() throws InterruptedException, BBoxDBException {
 		final TupleStoreName tupleStoreName = new TupleStoreName(TABLENAME.getFullname());
-		final TupleStoreManagerRegistry tupleStoreManagerRegistry = new TupleStoreManagerRegistry();
+		tupleStoreManagerRegistry = new TupleStoreManagerRegistry();
 		tupleStoreManagerRegistry.init();
 		return new TupleRedistributor(tupleStoreManagerRegistry, tupleStoreName);
 	}

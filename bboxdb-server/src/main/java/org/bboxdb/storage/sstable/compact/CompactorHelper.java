@@ -116,6 +116,11 @@ public class CompactorHelper {
 				return true;
 			}
 			
+			// The region could receive the tuples of unused children
+			if(! region.isLeafRegion()) {
+				return true;
+			}
+			
 			// The region is the destination of a split
 			return ! region.isRootElement() 
 					&& region.getParent().getState() != DistributionRegionState.SPLIT;

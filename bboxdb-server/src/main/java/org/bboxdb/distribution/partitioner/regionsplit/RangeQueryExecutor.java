@@ -61,6 +61,24 @@ public class RangeQueryExecutor {
 		ALL;
 	}
 
+	public enum RegionReadMode {
+		/**
+		 * Read the region with the regular routing
+		 */
+		REGULAR,
+
+		/**
+		 * Read the data of exactly this region, even if other regions are used instead of it
+		 */
+		UNUSED_REGION,
+
+		/**
+		 * Read the data of exactly this region, regular writes to 
+		 * the region are rejected before the data is read
+		 */
+		REDISTRIBUTION;
+	}
+
 	/**
 	 * The region to query
 	 */
@@ -127,7 +145,7 @@ public class RangeQueryExecutor {
 				partitioner.getRootNode(), range);
 				
 		for(final DistributionRegion region : regions) {
-			perfomReadOnRegion(region, false);
+			performRegionRead(region, RegionReadMode.REGULAR);
 		}
 		
 		if(logger.isDebugEnabled()) {
@@ -137,30 +155,16 @@ public class RangeQueryExecutor {
 	}
 
 	/**
-	 * Read the data of a region that is merged. Regular writes to 
-	 * the region are rejected before the data is read.
-	 * 
-	 * @param region
-	 * @throws BBoxDBException 
-	 * @throws InterruptedException 
-	 */
-	public void performRedistributionRead(final DistributionRegion region) 
-			throws BBoxDBException, InterruptedException {
-		
-		perfomReadOnRegion(region, true);
-	}
-
-	/**
 	 * Perform the read on the given region, 
 	 * a local read is preferred over a network read
 	 * 
 	 * @param region
-	 * @param redistributionRead
+	 * @param readMode
 	 * @throws StorageManagerException 
 	 * @throws InterruptedException 
 	 * @throws BBoxDBException 
 	 */
-	private void perfomReadOnRegion(final DistributionRegion region, final boolean redistributionRead) 
+	public void performRegionRead(final DistributionRegion region, final RegionReadMode readMode) 
 			throws InterruptedException, BBoxDBException {
 		
 		final BBoxDBInstance localInstance = ZookeeperClientFactory.getLocalInstanceName();
@@ -168,12 +172,12 @@ public class RangeQueryExecutor {
 		try {
 			if(region.getSystems().contains(localInstance)) {
 				if(performLocalRead()) {
-					readDataLocal(region, redistributionRead);
+					readDataLocal(region, readMode);
 					localReads++;
 				}
 			} else {
 				if(performNetworkRead()) {
-					readDataNetwork(region, redistributionRead);	
+					readDataNetwork(region, readMode);	
 					networkReads++;
 				}
 			}
@@ -226,13 +230,13 @@ public class RangeQueryExecutor {
 	 * @throws BBoxDBException 
 	 * @throws TupleStoreManagerRegistry 
 	 */
-	private void readDataLocal(final DistributionRegion region, final boolean redistributionRead) 
+	private void readDataLocal(final DistributionRegion region, final RegionReadMode readMode) 
 			throws StorageManagerException, ZookeeperException, BBoxDBException, InterruptedException {
 
 		final long regionId = region.getRegionId();
 		final TupleStoreName childRegionName = tupleStoreName.cloneWithDifferntRegionId(regionId);
 		
-		if(redistributionRead) {
+		if(readMode == RegionReadMode.REDISTRIBUTION) {
 			RedistributionReadHelper.rejectRegularWrites(registry, childRegionName);
 		}
 		
@@ -269,7 +273,7 @@ public class RangeQueryExecutor {
 	 * @throws StorageManagerException
 	 * @throws Exception
 	 */
-	private void readDataNetwork(final DistributionRegion region, final boolean redistributionRead) 
+	private void readDataNetwork(final DistributionRegion region, final RegionReadMode readMode) 
 			throws InterruptedException, StorageManagerException {
 
 		final List<BBoxDBInstance> systems = region.getSystems();
@@ -285,9 +289,9 @@ public class RangeQueryExecutor {
 		final Hyperrectangle bbox = region.getConveringBox();
 		final String fullname = tupleStoreName.getFullname();
 		final BBoxDBClient bboxDBClient = connection.getBboxDBClient();
-		final TupleListFuture result = redistributionRead 
-				? bboxDBClient.queryRectangle(fullname, bbox, new ArrayList<>(), getRedistributionHeader(region, firstSystem))
-				: bboxDBClient.queryRectangle(fullname, bbox, new ArrayList<>());
+		final TupleListFuture result = (readMode == RegionReadMode.REGULAR)
+				? bboxDBClient.queryRectangle(fullname, bbox, new ArrayList<>())
+				: bboxDBClient.queryRectangle(fullname, bbox, new ArrayList<>(), getRoutingHeader(region, firstSystem, readMode));
 
 		result.waitForCompletion();
 		
@@ -306,15 +310,22 @@ public class RangeQueryExecutor {
 	}
 
 	/**
-	 * Get the routing header to read a region that is merged
+	 * Get the routing header to read exactly the given region
 	 * 
 	 * @param region
 	 * @param system
+	 * @param readMode
 	 * @return
 	 */
-	private RoutingHeader getRedistributionHeader(final DistributionRegion region, final BBoxDBInstance system) {
+	private RoutingHeader getRoutingHeader(final DistributionRegion region, final BBoxDBInstance system, 
+			final RegionReadMode readMode) {
+		
+		final EnumSet<DistributionRegionHandlingFlag> flags = (readMode == RegionReadMode.REDISTRIBUTION)
+				? EnumSet.of(DistributionRegionHandlingFlag.REDISTRIBUTION_READ)
+				: EnumSet.of(DistributionRegionHandlingFlag.UNUSED_REGION_READ);
+
 		final RoutingHop routingHop = new RoutingHop(system, new HashMap<>());
-		routingHop.addRegion(region.getRegionId(), EnumSet.of(DistributionRegionHandlingFlag.REDISTRIBUTION_READ));
+		routingHop.addRegion(region.getRegionId(), flags);
 		return new RoutingHeader((short) 0, Arrays.asList(routingHop));
 	}
 }

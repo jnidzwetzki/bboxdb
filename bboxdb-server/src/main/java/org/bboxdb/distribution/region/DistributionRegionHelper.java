@@ -99,6 +99,28 @@ public class DistributionRegionHelper {
 	}
 
 	/**
+	 * Get the topmost region above the given region that is not split. In this case, the data of 
+	 * the ancestor is not completely distributed or the given region is left over by a failed 
+	 * split or merge. Regions without data, like the root region of a grid, are ignored.
+	 * 
+	 * @param region
+	 * @return
+	 */
+	public static Optional<DistributionRegion> getTopmostUnsplitAncestor(final DistributionRegion region) {
+		Optional<DistributionRegion> result = Optional.empty();
+		
+		for(DistributionRegion ancestor = region; ! ancestor.isRootElement(); ) {
+			ancestor = ancestor.getParent();
+			
+			if(ancestor.getState() != DistributionRegionState.SPLIT && ! ancestor.getSystems().isEmpty()) {
+				result = Optional.of(ancestor);
+			}
+		}
+		
+		return result;
+	}
+
+	/**
 	 * Get the regions that have to be read for the bounding box. These are the topmost regions 
 	 * that contain all tuples of their space.
 	 * 

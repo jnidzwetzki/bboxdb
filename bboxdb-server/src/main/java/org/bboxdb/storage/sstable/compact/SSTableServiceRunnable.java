@@ -31,6 +31,7 @@ import org.bboxdb.distribution.partitioner.regionsplit.RegionMergeHelper;
 import org.bboxdb.distribution.partitioner.regionsplit.RegionMerger;
 import org.bboxdb.distribution.partitioner.regionsplit.RegionSplitHelper;
 import org.bboxdb.distribution.partitioner.regionsplit.RegionSplitter;
+import org.bboxdb.distribution.partitioner.regionsplit.UnusedRegionCleaner;
 import org.bboxdb.distribution.region.DistributionRegion;
 import org.bboxdb.distribution.region.DistributionRegionHelper;
 import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
@@ -202,6 +203,9 @@ public class SSTableServiceRunnable extends ExceptionSafeRunnable {
 		if(rootNode == null) {
 			return;
 		}
+		
+		// Unused regions could prevent a merge
+		new UnusedRegionCleaner(storage.getTupleStoreManagerRegistry()).deleteUnusedRegions(rootNode);
 		
 		final List<DistributionRegion> mergeCandidates = rootNode
 				.getThisAndChildRegions()
