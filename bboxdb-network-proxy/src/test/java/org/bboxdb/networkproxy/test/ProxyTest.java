@@ -108,8 +108,7 @@ public class ProxyTest extends BBoxDBTestEnvironment {
 		// Allow connections to localhost (needed for travis CI test)
 		MembershipConnectionService.getInstance().clearBlacklist();
 
-		// Wait some time to let the server process start
-		Thread.sleep(5000);
+		waitUntilServerIsReady();
 
 		// Create distribution group and tables
 		System.out.println("==> Connect to server");

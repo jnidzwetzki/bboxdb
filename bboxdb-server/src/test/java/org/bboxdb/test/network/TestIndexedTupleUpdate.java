@@ -78,8 +78,7 @@ public class TestIndexedTupleUpdate extends BBoxDBTestEnvironment {
 		// Allow connections to localhost (needed for travis CI test)
 		MembershipConnectionService.getInstance().clearBlacklist();
 						
-		// Wait some time to let the server process start
-		Thread.sleep(5000);
+		waitUntilServerIsReady();
 	}
 	
 	@AfterClass
@@ -89,8 +88,7 @@ public class TestIndexedTupleUpdate extends BBoxDBTestEnvironment {
 			bboxDBMain = null;
 		}
 		
-		// Wait some time for socket re-use
-		Thread.sleep(5000);
+		waitUntilServerIsStopped();
 	}
 	
 	/**

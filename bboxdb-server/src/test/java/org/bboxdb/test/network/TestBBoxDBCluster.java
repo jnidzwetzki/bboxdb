@@ -84,9 +84,7 @@ public class TestBBoxDBCluster extends BBoxDBTestEnvironment {
 		// Allow connections to localhost (needed for travis CI test)
 		MembershipConnectionService.getInstance().clearBlacklist();
 
-		Thread.currentThread();
-		// Wait some time to let the server process start
-		Thread.sleep(5000);
+		waitUntilServerIsReady();
 	}
 
 	@AfterClass
@@ -96,8 +94,7 @@ public class TestBBoxDBCluster extends BBoxDBTestEnvironment {
 			bboxDBMain = null;
 		}
 
-		// Wait some time for socket re-use
-		Thread.sleep(5000);
+		waitUntilServerIsStopped();
 	}
 
 	/**

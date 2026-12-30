@@ -259,9 +259,7 @@ public class TestZookeeperIntegration extends BBoxDBTestEnvironment {
 
 		System.out.println("=== Executing deletion");
 		tupleStoreAdapter.deleteTable(localTupleStoreName);
-		Thread.sleep(5000);
-
-		Assert.assertFalse(storageRegistry.isStorageManagerKnown(localTupleStoreName));
+		waitUntil(() -> ! storageRegistry.isStorageManagerKnown(localTupleStoreName));
 		storageRegistry.shutdown();
 	}
 
@@ -585,10 +583,7 @@ public class TestZookeeperIntegration extends BBoxDBTestEnvironment {
 
 		distributionRegionAdapter.addSystemToDistributionRegion(path, systemName);
 
-		// Sleep 2 seconds to wait for the update
-		Thread.sleep(2000);
-
-		Assert.assertEquals(2, region.getSystems().size());
+		waitUntil(() -> region.getSystems().size() == 2);
 		Assert.assertTrue(region.getSystems().contains(systemName));
 	}
 

@@ -27,6 +27,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.function.BiConsumer;
 
 import org.bboxdb.commons.SystemInfo;
@@ -38,6 +39,7 @@ import org.bboxdb.distribution.membership.ZookeeperBBoxDBInstanceAdapter;
 import org.bboxdb.distribution.zookeeper.ZookeeperClient;
 import org.bboxdb.distribution.zookeeper.ZookeeperException;
 import org.bboxdb.distribution.zookeeper.ZookeeperInstanceRegisterer;
+import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.misc.BBoxDBConfiguration;
 import org.bboxdb.misc.BBoxDBConfigurationManager;
 import org.junit.Assert;
@@ -69,12 +71,12 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 	 * test unregister
 	 */
 	@Test(timeout=60000)
-	public void testRegisterUnregister() throws InterruptedException {
+	public void testRegisterUnregister() throws BBoxDBException, InterruptedException {
 		final BBoxDBInstance instance = new BBoxDBInstance("node1:5050");
 		final ZookeeperClient zookeeperClient = getNewZookeeperClient(instance);
 		BBoxDBInstanceManager.getInstance().startMembershipObserver(zookeeperClient);
 		Assert.assertTrue(zookeeperClient.isConnected());
-		Thread.sleep(1000);
+		waitForStates(BBoxDBInstanceState.FAILED);
 		
 		final BBoxDBInstanceManager distributedInstanceManager = BBoxDBInstanceManager.getInstance();
 		
@@ -91,12 +93,12 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 	 * test unregister
 	 */
 	@Test(timeout=60000)
-	public void testRegisterUnregister2() throws InterruptedException {
+	public void testRegisterUnregister2() throws BBoxDBException, InterruptedException {
 		final BBoxDBInstance instance = new BBoxDBInstance("node1:5050");
 		final ZookeeperClient zookeeperClient = getNewZookeeperClient(instance);
 		BBoxDBInstanceManager.getInstance().startMembershipObserver(zookeeperClient);
 		Assert.assertTrue(zookeeperClient.isConnected());
-		Thread.sleep(1000);
+		waitForStates(BBoxDBInstanceState.FAILED);
 		
 		final BBoxDBInstanceManager distributedInstanceManager = BBoxDBInstanceManager.getInstance();
 		
@@ -112,7 +114,7 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 		final ZookeeperClient zookeeperClient2 = getNewZookeeperClient(instance2);
 		BBoxDBInstanceManager.getInstance().startMembershipObserver(zookeeperClient2);
 		Assert.assertTrue(zookeeperClient2.isConnected());
-		Thread.sleep(1000);
+		waitForStates(BBoxDBInstanceState.FAILED);
 				
 		Assert.assertFalse(distributedInstanceManager.getInstances().isEmpty());
 		Assert.assertEquals(1, distributedInstanceManager.getInstances().size());
@@ -126,7 +128,7 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 	 * No instance is known - but zookeeper init is called
 	 */
 	@Test(timeout=60000)
-	public void testRegisterInstance1() throws InterruptedException {
+	public void testRegisterInstance1() throws BBoxDBException, InterruptedException {
 		final ZookeeperClient zookeeperClient = getNewZookeeperClient(null);
 		BBoxDBInstanceManager.getInstance().startMembershipObserver(zookeeperClient);
 		Assert.assertTrue(zookeeperClient.isConnected());
@@ -140,12 +142,12 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 	 * One instance is known
 	 */
 	@Test(timeout=60000)
-	public void testRegisterInstance2() throws InterruptedException {
+	public void testRegisterInstance2() throws BBoxDBException, InterruptedException {
 		final BBoxDBInstance instance = new BBoxDBInstance("node1:5050");
 		final ZookeeperClient zookeeperClient = getNewZookeeperClient(instance);
 		BBoxDBInstanceManager.getInstance().startMembershipObserver(zookeeperClient);
 		Assert.assertTrue(zookeeperClient.isConnected());
-		Thread.sleep(1000);
+		waitForStates(BBoxDBInstanceState.FAILED);
 		
 		final BBoxDBInstanceManager distributedInstanceManager = BBoxDBInstanceManager.getInstance();
 		
@@ -162,27 +164,21 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 	 * @throws ZookeeperException 
 	 */
 	@Test(timeout=60000)
-	public void testRegisterInstance3() throws InterruptedException, ZookeeperException {
+	public void testRegisterInstance3() throws BBoxDBException, InterruptedException, ZookeeperException {
 		final BBoxDBInstance instance = new BBoxDBInstance("node1:5050");
 		final ZookeeperClient zookeeperClient = getNewZookeeperClient(instance);
 		BBoxDBInstanceManager.getInstance().startMembershipObserver(zookeeperClient);
 		Assert.assertTrue(zookeeperClient.isConnected());
-		Thread.sleep(1000);
+		waitForStates(BBoxDBInstanceState.FAILED);
 		
 		final ZookeeperBBoxDBInstanceAdapter zookeeperBBoxDBInstanceAdapter 
 			= new ZookeeperBBoxDBInstanceAdapter(zookeeperClient);
 	
-		final BBoxDBInstanceManager distributedInstanceManager = BBoxDBInstanceManager.getInstance();
-		Assert.assertTrue(BBoxDBInstanceState.FAILED == distributedInstanceManager.getInstances().get(0).getState());
-	
 		zookeeperBBoxDBInstanceAdapter.updateStateData(instance, BBoxDBInstanceState.OUTDATED);
-		Thread.sleep(2000);
-		System.out.println(distributedInstanceManager.getInstances());
-		Assert.assertTrue(BBoxDBInstanceState.OUTDATED == distributedInstanceManager.getInstances().get(0).getState());
+		waitForStates(BBoxDBInstanceState.OUTDATED);
 		
 		zookeeperBBoxDBInstanceAdapter.updateStateData(instance, BBoxDBInstanceState.READY);
-		Thread.sleep(1000);
-		Assert.assertTrue(BBoxDBInstanceState.READY == distributedInstanceManager.getInstances().get(0).getState());
+		waitForStates(BBoxDBInstanceState.READY);
 		
 		zookeeperClient.shutdown();
 	}
@@ -192,8 +188,7 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 	 * @throws ZookeeperException 
 	 */
 	@Test(timeout=60000)
-	public void testRegisterInstance4() throws InterruptedException, ZookeeperException {
-		final BBoxDBInstanceManager distributedInstanceManager = BBoxDBInstanceManager.getInstance();
+	public void testRegisterInstance4() throws BBoxDBException, InterruptedException, ZookeeperException {
 		final BBoxDBInstance instance1 = new BBoxDBInstance("node1:5050");
 		final BBoxDBInstance instance2 = new BBoxDBInstance("node2:5050");
 
@@ -207,33 +202,15 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 		
 		BBoxDBInstanceManager.getInstance().startMembershipObserver(zookeeperClient1);
 
-		Thread.sleep(1000);
-		Assert.assertEquals(2, distributedInstanceManager.getInstances().size());
-
-		Assert.assertTrue(BBoxDBInstanceState.FAILED == distributedInstanceManager.getInstances().get(0).getState());
-		Assert.assertTrue(BBoxDBInstanceState.FAILED == distributedInstanceManager.getInstances().get(1).getState());
+		waitForStates(BBoxDBInstanceState.FAILED, BBoxDBInstanceState.FAILED);
 
 		// Change instance 1
 		zookeeperBBoxDBInstanceAdapter1.updateStateData(instance1, BBoxDBInstanceState.OUTDATED);
-		Thread.sleep(1000);
-		for(final BBoxDBInstance instance : distributedInstanceManager.getInstances()) {
-			if(instance.socketAddressEquals(instance1)) {
-				Assert.assertTrue(instance.getState() == BBoxDBInstanceState.OUTDATED);
-			} else {
-				Assert.assertTrue(instance.getState() == BBoxDBInstanceState.FAILED);
-			}
-		}
+		waitForStates(BBoxDBInstanceState.OUTDATED, BBoxDBInstanceState.FAILED);
 		
 		// Change instance 2
 		zookeeperBBoxDBInstanceAdapter2.updateStateData(instance2, BBoxDBInstanceState.READY);
-		Thread.sleep(2000);
-		for(final BBoxDBInstance instance : distributedInstanceManager.getInstances()) {
-			if(instance.socketAddressEquals(instance1)) {
-				Assert.assertTrue(instance.getState() == BBoxDBInstanceState.OUTDATED);
-			} else {
-				Assert.assertTrue(instance.getState() == BBoxDBInstanceState.READY);
-			}
-		}
+		waitForStates(BBoxDBInstanceState.OUTDATED, BBoxDBInstanceState.READY);
 		
 		zookeeperClient1.shutdown();
 		zookeeperClient2.shutdown();
@@ -245,7 +222,7 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 	 * @throws ZookeeperException
 	 */
 	@Test(timeout=30000)
-	public void testAddEvent() throws InterruptedException {
+	public void testAddEvent() throws BBoxDBException, InterruptedException {
 		final BBoxDBInstanceManager distributedInstanceManager = BBoxDBInstanceManager.getInstance();
 		
 		final BBoxDBInstance instance1 = new BBoxDBInstance("node4:5050");
@@ -253,7 +230,7 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 
 		final ZookeeperClient zookeeperClient1 = getNewZookeeperClient(instance1);
 		BBoxDBInstanceManager.getInstance().startMembershipObserver(zookeeperClient1);
-		Thread.sleep(5000);
+		waitForStates(BBoxDBInstanceState.FAILED);
 		
 		final CountDownLatch changedLatch = new CountDownLatch(1);
 
@@ -289,7 +266,7 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 	 * @throws ZookeeperException
 	 */
 	@Test(timeout=30000)
-	public void testChangedEventOnChange() throws InterruptedException, ZookeeperException {
+	public void testChangedEventOnChange() throws BBoxDBException, InterruptedException, ZookeeperException {
 		final BBoxDBInstanceManager distributedInstanceManager = BBoxDBInstanceManager.getInstance();
 		
 		final BBoxDBInstance instance1 = new BBoxDBInstance("node6:5050");
@@ -307,8 +284,7 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 
 		zookeeperBBoxDBInstanceAdapter1.updateStateData(instance1, BBoxDBInstanceState.READY);
 		zookeeperBBoxDBInstanceAdapter2.updateStateData(instance2, BBoxDBInstanceState.READY);
-		
-		Thread.sleep(5000);
+		waitForStates(BBoxDBInstanceState.READY, BBoxDBInstanceState.READY);
 		
 		final CountDownLatch changedLatch = new CountDownLatch(1);
 
@@ -344,7 +320,7 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 	 * @throws ZookeeperException
 	 */
 	@Test(timeout=30000)
-	public void testChangedEventOnDeletion() throws InterruptedException, ZookeeperException {
+	public void testChangedEventOnDeletion() throws BBoxDBException, InterruptedException, ZookeeperException {
 		final BBoxDBInstanceManager distributedInstanceManager = BBoxDBInstanceManager.getInstance();
 		
 		final BBoxDBInstance instance1 = new BBoxDBInstance("node6:5050");
@@ -363,8 +339,7 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 
 		zookeeperBBoxDBInstanceAdapter1.updateStateData(instance1, BBoxDBInstanceState.READY);
 		zookeeperBBoxDBInstanceAdapter2.updateStateData(instance2, BBoxDBInstanceState.READY);
-		
-		Thread.sleep(5000);
+		waitForStates(BBoxDBInstanceState.READY, BBoxDBInstanceState.READY);
 		
 		final CountDownLatch changedLatch = new CountDownLatch(1);
 
@@ -387,6 +362,17 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 		distributedInstanceManager.removeAllListener();
 		
 		zookeeperClient1.shutdown();
+	}
+	
+	/**
+	 * Wait until exactly one instance per state is known. The instances are ordered by their names.
+	 */
+	private static void waitForStates(final BBoxDBInstanceState... states) throws BBoxDBException, InterruptedException {
+		waitUntil(() -> BBoxDBInstanceManager.getInstance().getInstances().stream()
+				.sorted()
+				.map(BBoxDBInstance::getState)
+				.collect(Collectors.toList())
+				.equals(Arrays.asList(states)));
 	}
 	
 	/**
@@ -454,7 +440,7 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 	 * @throws ZookeeperException 
 	 */
 	@Test(timeout=60000)
-	public void testReconnect() throws InterruptedException, ZookeeperException {
+	public void testReconnect() throws BBoxDBException, InterruptedException, ZookeeperException {
 		final BBoxDBInstanceManager distributedInstanceManager = BBoxDBInstanceManager.getInstance();
 
 		final BBoxDBInstance instance = new BBoxDBInstance("node1:5050");
@@ -474,9 +460,7 @@ public class TestDistributedInstanceManager extends BBoxDBTestEnvironment {
 		zookeeperClient.init();
 		Assert.assertTrue(zookeeperClient.isConnected());
 
-		// Wait for instances read
-		Thread.sleep(1000);
-		Assert.assertEquals(1, distributedInstanceManager.getInstances().size());
+		waitForStates(BBoxDBInstanceState.FAILED);
 	}
 
 	/**

@@ -20,13 +20,22 @@ package org.bboxdb.test;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.concurrent.Callable;
+import java.util.concurrent.TimeUnit;
 
 import org.bboxdb.commons.io.FileUtil;
+import org.bboxdb.distribution.membership.BBoxDBInstance;
+import org.bboxdb.distribution.membership.BBoxDBInstanceManager;
+import org.bboxdb.distribution.membership.BBoxDBInstanceState;
+import org.bboxdb.distribution.zookeeper.ZookeeperClientFactory;
 import org.bboxdb.misc.BBoxDBConfiguration;
 import org.bboxdb.misc.BBoxDBConfigurationManager;
+import org.bboxdb.misc.BBoxDBException;
+import org.junit.Assert;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
@@ -67,6 +76,11 @@ public abstract class BBoxDBTestEnvironment {
 	private static final int ZOOKEEPER_PORT = 2181;
 
 	/**
+	 * The maximal time to wait for a condition
+	 */
+	private final static int MAX_WAIT_TIME_IN_SECONDS = 30;
+
+	/**
 	 * The first possible network port of the server. The used ports do not overlap with the 
 	 * ports that are used by the operating system for outgoing connections.
 	 */
@@ -95,6 +109,8 @@ public abstract class BBoxDBTestEnvironment {
 	private static final GenericContainer<?> ZOOKEEPER_CONTAINER =
 			new GenericContainer<>(ZOOKEEPER_IMAGE)
 					.withExposedPorts(ZOOKEEPER_PORT)
+					// The data is not needed after the tests, so it has not to be synced to the disk
+					.withEnv("JVMFLAGS", "-Dzookeeper.forceSync=no")
 					.waitingFor(Wait.forListeningPort());
 
 	/**
@@ -160,6 +176,73 @@ public abstract class BBoxDBTestEnvironment {
 		}
 
 		throw new IllegalStateException("Unable to find a free port");
+	}
+
+	/**
+	 * Wait until the condition is true. The test fails if this takes too long.
+	 * @param condition
+	 * @throws BBoxDBException 
+	 * @throws InterruptedException
+	 */
+	public static void waitUntil(final Callable<Boolean> condition) throws BBoxDBException, InterruptedException {
+		final long endTime = System.nanoTime() + TimeUnit.SECONDS.toNanos(MAX_WAIT_TIME_IN_SECONDS);
+
+		while(! isTrue(condition)) {
+			if(System.nanoTime() - endTime > 0) {
+				Assert.fail("The condition is not true after " + MAX_WAIT_TIME_IN_SECONDS + " seconds");
+			}
+
+			Thread.sleep(10);
+		}
+	}
+
+	/**
+	 * Evaluate the condition
+	 */
+	private static boolean isTrue(final Callable<Boolean> condition) throws BBoxDBException, InterruptedException {
+		try {
+			return condition.call();
+		} catch (InterruptedException | BBoxDBException | RuntimeException e) {
+			throw e;
+		} catch (Exception e) {
+			throw new BBoxDBException(e);
+		}
+	}
+
+	/**
+	 * Wait until the local server accepts connections and is known as ready
+	 * @throws BBoxDBException 
+	 * @throws InterruptedException 
+	 */
+	public static void waitUntilServerIsReady() throws BBoxDBException, InterruptedException {
+		final BBoxDBInstance localInstance = ZookeeperClientFactory.getLocalInstanceName();
+
+		waitUntil(() -> BBoxDBInstanceManager.getInstance().getInstances().stream()
+				.anyMatch(i -> i.socketAddressEquals(localInstance) && i.getState() == BBoxDBInstanceState.READY));
+
+		waitUntil(() -> isServerPortOpen());
+	}
+
+	/**
+	 * Wait until the local server does not accept connections any more
+	 * @throws BBoxDBException 
+	 * @throws InterruptedException 
+	 */
+	public static void waitUntilServerIsStopped() throws BBoxDBException, InterruptedException {
+		waitUntil(() -> ! isServerPortOpen());
+	}
+
+	/**
+	 * Is it possible to connect to the local server?
+	 */
+	private static boolean isServerPortOpen() {
+		final BBoxDBInstance localInstance = ZookeeperClientFactory.getLocalInstanceName();
+
+		try(final Socket socket = new Socket(localInstance.getIp(), localInstance.getPort())) {
+			return true;
+		} catch (IOException e) {
+			return false;
+		}
 	}
 
 	/**

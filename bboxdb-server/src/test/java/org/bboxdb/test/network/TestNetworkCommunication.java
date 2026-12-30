@@ -93,9 +93,7 @@ public class TestNetworkCommunication extends BBoxDBTestEnvironment {
 		bboxDBMain.init();
 		bboxDBMain.start();
 
-		Thread.currentThread();
-		// Wait some time to let the server process start
-		Thread.sleep(5000);
+		waitUntilServerIsReady();
 	}
 
 	@AfterClass
@@ -105,8 +103,7 @@ public class TestNetworkCommunication extends BBoxDBTestEnvironment {
 			bboxDBMain = null;
 		}
 
-		// Wait some time for socket re-use
-		Thread.sleep(5000);
+		waitUntilServerIsStopped();
 	}
 
 	/**
@@ -1291,13 +1288,14 @@ public class TestNetworkCommunication extends BBoxDBTestEnvironment {
 		Assert.assertFalse(lockTupleResult1.isFailed());
 		disconnect(bboxDBClient1);
 
-		// Get the tuple in connection2
-		Thread.sleep(2000);
-		final TupleListFuture queryResult = bboxDBClient2.queryKey(table, newTuple.getKey());
-		queryResult.waitForCompletion();
-		final List<Tuple> resultList = Lists.newArrayList(queryResult.iterator());
-		Assert.assertEquals(1, resultList.size());
-		Assert.assertTrue(resultList.get(0) instanceof DeletedTuple);
+		// Get the tuple in connection2, the tuple is deleted after the disconnect is processed
+		waitUntil(() -> {
+			final TupleListFuture queryResult = bboxDBClient2.queryKey(table, newTuple.getKey());
+			queryResult.waitForCompletion();
+			final List<Tuple> resultList = Lists.newArrayList(queryResult.iterator());
+			Assert.assertEquals(1, resultList.size());
+			return resultList.get(0) instanceof DeletedTuple;
+		});
 
 		disconnect(bboxDBClient2);
 	}

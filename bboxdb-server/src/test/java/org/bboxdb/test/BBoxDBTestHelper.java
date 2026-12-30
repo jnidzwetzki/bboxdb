@@ -95,23 +95,12 @@ public class BBoxDBTestHelper {
 	public static void waitForSpacepartitonerUpdate(final String distributionGroup, 
 			final long desiredVersion) throws BBoxDBException, InterruptedException {
 		
-		for(int i = 0; i < 10; i++) {
-			 SpacePartitionerCache.getInstance().getSpacePartitionerForGroupName(distributionGroup);
+		BBoxDBTestEnvironment.waitUntil(() -> {
+			SpacePartitionerCache.getInstance().getSpacePartitionerForGroupName(distributionGroup);
 			
-			 final long readVersion = SpacePartitionerCache
-					.getInstance().getSpacePartitionerVersion(distributionGroup);
-			 
-			 if(readVersion == desiredVersion) {
-				 break;
-			 }
-			 
-			 if(i < 10) {
-				 Thread.sleep(1000);
-			 } else {
-				 Assert.fail("Unable to get the correct space partitioner version " 
-						 + desiredVersion + " / " + readVersion);
-			 }
-		}
+			return SpacePartitionerCache.getInstance()
+					.getSpacePartitionerVersion(distributionGroup) == desiredVersion;
+		});
 	}
 	
 	/**
