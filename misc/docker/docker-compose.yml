@@ -1,20 +1,18 @@
 ###
-# Start with: docker-compose -f misc/docker/docker-compose.yml up -d
+# Start with: docker compose -f misc/docker/docker-compose.yml up -d
 ###
 
 ###
-# Stop with: docker-compose -f misc/docker/docker-compose.yml down
+# Stop with: docker compose -f misc/docker/docker-compose.yml down
 ###
 
 ###
-# Delete with: docker-compose -f misc/docker/docker-compose.yml rm
+# Delete with: docker compose -f misc/docker/docker-compose.yml rm
 ###
-
-version: '3.1'
 
 services:
   zk1:
-    image: zookeeper
+    image: zookeeper:3.9
     restart: always
     hostname: zoo1
     ports:
@@ -24,7 +22,7 @@ services:
       ZOO_SERVERS: server.1=zk1:2888:3888;2181 server.2=zk2:2888:3888;2181 server.3=zk3:2888:3888;2181
 
   zk2:
-    image: zookeeper
+    image: zookeeper:3.9
     restart: always
     hostname: zoo2
     ports:
@@ -34,7 +32,7 @@ services:
       ZOO_SERVERS: server.1=zk1:2888:3888;2181 server.2=zk2:2888:3888;2181 server.3=zk3:2888:3888;2181
 
   zk3:
-    image: zookeeper
+    image: zookeeper:3.9
     restart: always
     hostname: zoo3
     ports:
@@ -44,8 +42,9 @@ services:
       ZOO_SERVERS: server.1=zk1:2888:3888;2181 server.2=zk2:2888:3888;2181 server.3=zk3:2888:3888;2181
 
   bboxdb1:
-    image: jnidzwetzki/bboxdb:latest
+    image: ghcr.io/jnidzwetzki/bboxdb:latest
     restart: always
+    stop_grace_period: 1m
     hostname: bboxdb1
     depends_on:
       - zk1
@@ -58,8 +57,9 @@ services:
       ZK_HOSTS: zk1, zk2, zk3
 
   bboxdb2:
-    image: jnidzwetzki/bboxdb:latest
+    image: ghcr.io/jnidzwetzki/bboxdb:latest
     restart: always
+    stop_grace_period: 1m
     hostname: bboxdb2
     depends_on:
       - zk1
@@ -72,8 +72,9 @@ services:
       ZK_HOSTS: zk1, zk2, zk3
 
   bboxdb3:
-    image: jnidzwetzki/bboxdb:latest
+    image: ghcr.io/jnidzwetzki/bboxdb:latest
     restart: always
+    stop_grace_period: 1m
     hostname: bboxdb3
     depends_on:
       - zk1
@@ -86,8 +87,9 @@ services:
       ZK_HOSTS: zk1, zk2, zk3
 
   bboxdb4:
-    image: jnidzwetzki/bboxdb:latest
+    image: ghcr.io/jnidzwetzki/bboxdb:latest
     restart: always
+    stop_grace_period: 1m
     hostname: bboxdb4
     depends_on:
       - zk1
@@ -100,8 +102,9 @@ services:
       ZK_HOSTS: zk1, zk2, zk3
 
   bboxdb5:
-    image: jnidzwetzki/bboxdb:latest
+    image: ghcr.io/jnidzwetzki/bboxdb:latest
     restart: always
+    stop_grace_period: 1m
     hostname: bboxdb5
     depends_on:
       - zk1

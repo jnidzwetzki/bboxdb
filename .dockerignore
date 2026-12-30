@@ -1,0 +1,7 @@
+.git
+.github
+**/target
+docs
+misc/split-measurement
+conf/jmxremote.password
+logs

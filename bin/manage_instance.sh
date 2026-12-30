@@ -134,7 +134,7 @@ bboxdb_start() {
     
     if [ ! -z "$BBOXDB_FOREGROUND" ]; then
        # Start BBoxDB server in foreground (e.g., needed for docker)
-       java $debug_args $jvm_ops -cp $classpath -Dbboxdb.log.dir="$logdir" org.bboxdb.BBoxDBMain
+       exec java $debug_args $jvm_ops -cp $classpath -Dbboxdb.log.dir="$logdir" org.bboxdb.BBoxDBMain
     else 
        # Start BBoxDB server as daemon
        nohup java $debug_args $jvm_ops -cp $classpath -Dbboxdb.log.dir="$logdir" org.bboxdb.BBoxDBMain >> $logdir/bboxdb.out.log 2>&1 < /dev/null &

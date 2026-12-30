@@ -1,7 +1,7 @@
-#!/bin/sh
+#!/bin/bash
 #*******************************************************************************
 #
-#    Copyright (C) 2015-2018 the BBoxDB project
+#    Copyright (C) 2015-2026 the BBoxDB project
 #  
 #    Licensed under the Apache License, Version 2.0 (the "License");
 #    you may not use this file except in compliance with the License.
@@ -18,19 +18,37 @@
 #*******************************************************************************
 #
 # Entry point for Docker
-######################
+#
+# The comma separated ZooKeeper nodes are read from the variable ZK_HOSTS.
+#
+#########################################
 
-if [ -z ${ZK_HOSTS+x} ]; then
-   echo "Error: Environment variable ZK_HOSTS is not set"
-   exit
+if [ -z "$ZK_HOSTS" ]; then
+   echo "Error: Environment variable ZK_HOSTS is not set" >&2
+   exit 1
 fi
 
-zk_file="/bboxdb/conf/zookeeper-nodes"
+echo "$ZK_HOSTS" | tr -d '[:blank:]' | tr ',' '\n' > "$BBOXDB_HOME/conf/zookeeper-nodes"
 
-rm $zk_file
+# The server does not handle signals. Without a proper shutdown on 'docker stop', 
+# the data that is only stored in memory would be lost.
+stop_server() {
+   echo "Stopping the BBoxDB"
+   (
+      . "$BBOXDB_HOME/bin/bootstrap.sh"
+      java -cp "$classpath" org.bboxdb.Shutdown "$jmx_port" "$jmx_password"
+   ) || kill "$server_pid"
+}
 
-echo $ZK_HOSTS | sed s/[[:blank:]]//g | sed "s/,/ /g" | while read zookeeper; do 
-   echo $zookeeper >> $zk_file; 
+trap stop_server TERM INT
+
+BBOXDB_FOREGROUND=true "$BBOXDB_HOME/bin/manage_instance.sh" bboxdb_start &
+server_pid=$!
+
+# A signal interrupts the wait command, the server could be still running
+while kill -0 "$server_pid" 2> /dev/null; do
+   wait "$server_pid"
+   exit_code=$?
 done
 
- /bboxdb/bin/manage_instance.sh bboxdb_start
+exit $exit_code

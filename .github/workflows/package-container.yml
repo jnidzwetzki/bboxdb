@@ -1,0 +1,51 @@
+name: Build the container image
+
+# Builds the BBoxDB container image and publishes it to the GitHub
+# container registry.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Push the image to ghcr.io'
+        type: boolean
+        default: true
+  schedule:
+    # Rebuild and publish the image monthly, at 03:00 UTC on the 1st.
+    - cron: '0 3 1 * *'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    name: Build, test and publish the image
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # to push to ghcr.io
+    env:
+      IMAGE: ghcr.io/jnidzwetzki/bboxdb
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build --progress=plain -f misc/docker/Dockerfile -t bboxdb:ci .
+      # A failure stops the job, so a broken image is not published
+      - name: Test the image
+        run: misc/docker/test-image.sh bboxdb:ci
+      - name: Log in to ghcr.io
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the image
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+        run: |
+          docker tag bboxdb:ci "$IMAGE:latest"
+          docker push "$IMAGE:latest"
