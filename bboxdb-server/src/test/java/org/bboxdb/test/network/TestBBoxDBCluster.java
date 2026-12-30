@@ -47,6 +47,7 @@ import org.bboxdb.network.client.future.client.JoinedTupleListFuture;
 import org.bboxdb.network.client.future.client.OperationFuture;
 import org.bboxdb.network.client.future.client.TupleListFuture;
 import org.bboxdb.query.ContinuousRangeQueryPlan;
+import org.bboxdb.storage.entity.DeletedTuple;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.bboxdb.storage.entity.Tuple;
@@ -197,6 +198,44 @@ public class TestBBoxDBCluster extends BBoxDBTestEnvironment {
 	}
 
 	/**
+	 * Delete tuples when only the key is known. The tuples are stored in the left, the right 
+	 * or in both regions
+	 */
+	@Test(timeout=60000)
+	public void testDeleteByKey() throws Exception {
+		System.out.println("=== Running cluster testDeleteByKey");
+
+		final BBoxDB bboxdbClient = EnvironmentHelper.connectToServer();
+		final String table = DISTRIBUTION_GROUP + "_deletebykey";
+		waitForSuccess(bboxdbClient.createTable(table, new TupleStoreConfiguration()));
+
+		splitRootRegion();
+
+		final Hyperrectangle bothRegions = new Hyperrectangle(40d, 60d, 1d, 2d);
+		waitForSuccess(bboxdbClient.put(table, new Tuple("left", new Hyperrectangle(1d, 2d, 1d, 2d), "abc".getBytes())));
+		waitForSuccess(bboxdbClient.put(table, new Tuple("right", new Hyperrectangle(80d, 81d, 1d, 2d), "abc".getBytes())));
+		waitForSuccess(bboxdbClient.put(table, new Tuple("both", bothRegions, "abc".getBytes())));
+		waitForSuccess(bboxdbClient.put(table, new Tuple("other", bothRegions, "abc".getBytes())));
+
+		final Hyperrectangle leftBox = new Hyperrectangle(0d, 45d, 0d, 100d);
+		final Hyperrectangle rightBox = new Hyperrectangle(55d, 100d, 0d, 100d);
+		Assert.assertEquals(Set.of("left", "both", "other"), getKeys(bboxdbClient.queryRectangle(table, leftBox, new ArrayList<>())));
+		Assert.assertEquals(Set.of("right", "both", "other"), getKeys(bboxdbClient.queryRectangle(table, rightBox, new ArrayList<>())));
+
+		for(final String key : List.of("left", "right", "both")) {
+			Assert.assertEquals(Set.of(key), getKeys(bboxdbClient.queryKey(table, key)));
+			waitForSuccess(bboxdbClient.delete(table, key));
+			Assert.assertEquals(Set.of(), getKeys(bboxdbClient.queryKey(table, key)));
+		}
+
+		Assert.assertEquals(Set.of("other"), getKeys(bboxdbClient.queryRectangle(table, leftBox, new ArrayList<>())));
+		Assert.assertEquals(Set.of("other"), getKeys(bboxdbClient.queryRectangle(table, rightBox, new ArrayList<>())));
+
+		System.out.println("=== End cluster testDeleteByKey");
+		disconnect(bboxdbClient);
+	}
+
+	/**
 	 * Split the root region, both new regions are stored on the only server
 	 */
 	private void splitRootRegion() throws Exception {
@@ -322,12 +361,18 @@ public class TestBBoxDBCluster extends BBoxDBTestEnvironment {
 	}
 
 	/**
-	 * Get the keys of the query result
+	 * Get the keys of the query result, deleted tuples are skipped
 	 */
 	private static Set<String> getKeys(final TupleListFuture future) throws InterruptedException {
 		waitForSuccess(future);
 		final Set<String> keys = new HashSet<>();
-		future.forEach(t -> keys.add(t.getKey()));
+
+		for(final Tuple tuple : future) {
+			if(! (tuple instanceof DeletedTuple)) {
+				keys.add(tuple.getKey());
+			}
+		}
+
 		return keys;
 	}
 
