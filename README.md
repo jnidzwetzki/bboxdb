@@ -9,9 +9,7 @@
        src="https://scan.coverity.com/projects/11479/badge.svg"/>
 </a> <a href="https://codecov.io/gh/jnidzwetzki/bboxdb">
   <img src="https://codecov.io/gh/jnidzwetzki/bboxdb/branch/master/graph/badge.svg" alt="Codecov" />
-</a> <a href="https://gitter.im/bboxdb/Lobby?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge">
-  <img alt="Join the chat at https://gitter.im/bboxdb/Lobby" src="https://badges.gitter.im/Join%20Chat.svg">
-  </a> <a href="https://repo1.maven.org/maven2/org/bboxdb/"><img alt="Maven Central Version" src="https://img.shields.io/maven-central/v/org.bboxdb/bboxdb-server" />
+</a> <a href="https://repo1.maven.org/maven2/org/bboxdb/"><img alt="Maven Central Version" src="https://img.shields.io/maven-central/v/org.bboxdb/bboxdb-server" />
   </a> 
 
 __Please Note:__ The master branch may be in an unstable state during development. Please use our releases for productive environments.
@@ -36,7 +34,7 @@ BBoxDB is a highly available distributed storage manager designed to handle mult
 The documentation of the project is located at [https://bboxdb.org/documentation/](https://bboxdb.org/documentation/). The documentation also contains the [changelog](https://bboxdb.org/documentation/changelog/) of the project.
 
 ## Getting started
-For a guided tour through the features of BBoxDB, see the [getting started](https://bboxdb.org/documentation/gettingstarted/) chapter in the documentation. We also recommend reading the [creating client code section](https://bboxdb.org/documentation/client/). The [install guide](https://bboxdb.org/documentation/installation/) explains the needed steps to deploy an own BBoxDB cluster. The guide also describes how you can setup a virtualized cluster with 5 BBoxDB nodes in under two minutes, by using [Docker](https://hub.docker.com/r/jnidzwetzki/bboxdb/) and [Docker Compose](https://docs.docker.com/compose/).
+For a guided tour through the features of BBoxDB, see the [getting started](https://bboxdb.org/documentation/gettingstarted/) chapter in the documentation. We also recommend reading the [creating client code section](https://bboxdb.org/documentation/client/). The [install guide](https://bboxdb.org/documentation/installation/) explains the needed steps to deploy an own BBoxDB cluster. The guide also describes how you can setup a virtualized cluster with 5 BBoxDB nodes in under two minutes, by using [Docker](https://github.com/jnidzwetzki/bboxdb/pkgs/container/bboxdb) and [Docker Compose](https://docs.docker.com/compose/).
 
 ## Screenshots
 BBoxDB ships with a GUI that allows observing the global index structure. Below you find two screenshots of the GUI. The screenshots show how the space is partitioned. In addition, some details about the discovered nodes are shown. When two-dimensional bounding boxes with [WGS 84](https://de.wikipedia.org/wiki/World_Geodetic_System_1984) coordinates are used, a map overlay visualization is supported by the GUI. On the top right picture, some spatial data about Germany was imported and the Figure shows, how Germany in partitioned after the data was imported. In addition, the GUI provides operations to explore two dimensional GeoJSON encoded data.
@@ -63,7 +61,6 @@ BBoxDB is also able to handle data streams. The first screenshot shows the busse
   * [Demo paper](https://edbt2021proceedings.github.io/docs/p170.pdf) about BBoxDB Streams (presented at [EDBT 2021](https://edbticdt2021.cs.ucy.ac.cy)).
   * [Research Paper](https://doi.org/10.1007/s10619-022-07408-8) about the architecture of BBoxDB Streams at Springer Distributed and Parallel Databases.
   * [PhD Thesis](https://ub-deposit.fernuni-hagen.de/receive/mir_mods_00001836) about the design of BBoxDB.
-* Join our chat at [gitter](https://gitter.im/bboxdb/Lobby)
 * Follow us on Twitter: [@BBoxDB](https://twitter.com/BBoxDB)
 * Subscribe our mailing list at [Google Groups](https://groups.google.com/forum/#!forum/bboxdb)
 * Visit our [bug tracking system](https://github.com/jnidzwetzki/bboxdb/issues)
