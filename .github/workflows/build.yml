@@ -1,9 +1,13 @@
 name: Build project
 
-on: [push]
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   compile:
@@ -33,8 +37,6 @@ jobs:
   stress-test:
     runs-on: ubuntu-latest
     name: Stress test (split and merge)
-    permissions:
-      contents: read
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v7
