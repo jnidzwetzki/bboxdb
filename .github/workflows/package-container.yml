@@ -17,23 +17,32 @@ on:
 permissions:
   contents: read
 
+env:
+  IMAGE: ghcr.io/jnidzwetzki/bboxdb
+
 jobs:
   build:
-    runs-on: ubuntu-latest
-    name: Build, test and publish the image
+    # Each image is built and tested on a machine with the same architecture
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    name: Build and test the image (${{ matrix.arch }})
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write # to push to ghcr.io
-    env:
-      IMAGE: ghcr.io/jnidzwetzki/bboxdb
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build the image
-        run: docker build --progress=plain -f misc/docker/Dockerfile -t bboxdb:ci .
+        run: docker build --progress=plain --provenance=false -f misc/docker/Dockerfile -t bboxdb:ci .
       # A failure stops the job, so a broken image is not published
       - name: Test the image
         run: misc/docker/test-image.sh bboxdb:ci
@@ -46,6 +55,29 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push the image
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          docker tag bboxdb:ci "$IMAGE:latest"
-          docker push "$IMAGE:latest"
+          docker tag bboxdb:ci "$IMAGE:latest-$ARCH"
+          docker push "$IMAGE:latest-$ARCH"
+
+  publish:
+    # Runs only when the images of all architectures are working
+    needs: build
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+    runs-on: ubuntu-24.04
+    name: Publish the image
+    timeout-minutes: 10
+    permissions:
+      packages: write # to push to ghcr.io
+    steps:
+      - name: Log in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Combine the images of all architectures
+        run: >
+          docker buildx imagetools create
+          -t "$IMAGE:latest" "$IMAGE:latest-amd64" "$IMAGE:latest-arm64"
