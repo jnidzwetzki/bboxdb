@@ -476,6 +476,7 @@ public class TestNetworkClasses {
 				.withSpatialIndexReader("reader")
 				.withSpatialIndexWriter("writer")
 				.build();
+		ssTableConfiguration.setUseBBoxIndex(true);
 		
 		final CreateTableRequest createPackage = new CreateTableRequest(sequenceNumber, "test", ssTableConfiguration);
 		
@@ -486,7 +487,7 @@ public class TestNetworkClasses {
 		final CreateTableRequest decodedPackage = CreateTableRequest.decodeTuple(bb);
 				
 		Assert.assertEquals(createPackage.getTable(), decodedPackage.getTable());
-		Assert.assertEquals(createPackage.getTupleStoreConfiguration(), ssTableConfiguration);
+		Assert.assertEquals(ssTableConfiguration, decodedPackage.getTupleStoreConfiguration());
 		Assert.assertEquals(createPackage, decodedPackage);
 		
 		Assert.assertEquals(createPackage.hashCode(), decodedPackage.hashCode());

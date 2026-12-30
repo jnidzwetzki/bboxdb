@@ -19,6 +19,7 @@ package org.bboxdb.network.client.tools;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 
@@ -33,6 +34,7 @@ import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.network.client.BBoxDBCluster;
 import org.bboxdb.network.client.future.client.EmptyResultFuture;
 import org.bboxdb.network.client.future.client.TupleListFuture;
+import org.bboxdb.network.routing.DistributionRegionHandlingFlag;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
 import org.bboxdb.storage.entity.DistributionGroupConfigurationBuilder;
 import org.bboxdb.storage.entity.Tuple;
@@ -101,8 +103,9 @@ public class IndexedTupleUpdateHelper {
 			// Might be full space covering box when index entry not found
 			final Hyperrectangle oldBoundingBox = getAndLockOldBundingBoxForTuple(table, tuple);
 
-			// Insert new tuple
-			final EmptyResultFuture insertFuture = cluster.put(table, tuple);
+			// Insert new tuple (without the index handling, the index entry is already locked)
+			final EmptyResultFuture insertFuture = cluster.put(table, tuple, 
+					EnumSet.noneOf(DistributionRegionHandlingFlag.class));
 			futureStore.put(insertFuture);
 			
 			// Update index (and remove index locks)

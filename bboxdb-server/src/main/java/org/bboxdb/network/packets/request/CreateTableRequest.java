@@ -63,8 +63,12 @@ public class CreateTableRequest extends NetworkRequestPacket {
 				bb.put((byte) 0x00);
 			}
 			
-			// Unused
-			bb.put((byte) 0x00);
+			// Bounding box index
+			if(ssTableConfiguration.isUseBBoxIndex()) {
+				bb.put((byte) 0x01);
+			} else {
+				bb.put((byte) 0x00);
+			}
 			
 			// TTL
 			bb.putLong(ssTableConfiguration.getTTL());
@@ -123,8 +127,8 @@ public class CreateTableRequest extends NetworkRequestPacket {
 			allowDuplicates = true;
 		}
 		
-		//Unused
-		encodedPackage.get();
+		// Bounding box index
+		final boolean useBBoxIndex = encodedPackage.get() != 0;
 		
 		// TTL
 		final long ttl = encodedPackage.getLong();
@@ -155,6 +159,7 @@ public class CreateTableRequest extends NetworkRequestPacket {
 				
 		final TupleStoreConfiguration tupleStoreConfiguration = new TupleStoreConfiguration();
 		tupleStoreConfiguration.setAllowDuplicates(allowDuplicates);
+		tupleStoreConfiguration.setUseBBoxIndex(useBBoxIndex);
 		tupleStoreConfiguration.setTtl(ttl);
 		tupleStoreConfiguration.setVersions(versions);
 		tupleStoreConfiguration.setSpatialIndexReader(spatialIndexReader);

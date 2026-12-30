@@ -46,6 +46,7 @@ import org.bboxdb.network.client.future.client.EmptyResultFuture;
 import org.bboxdb.network.client.future.client.JoinedTupleListFuture;
 import org.bboxdb.network.client.future.client.OperationFuture;
 import org.bboxdb.network.client.future.client.TupleListFuture;
+import org.bboxdb.network.client.tools.IndexedTupleUpdateHelper;
 import org.bboxdb.query.ContinuousRangeQueryPlan;
 import org.bboxdb.storage.entity.DeletedTuple;
 import org.bboxdb.storage.entity.DistributionGroupConfiguration;
@@ -232,6 +233,44 @@ public class TestBBoxDBCluster extends BBoxDBTestEnvironment {
 		Assert.assertEquals(Set.of("other"), getKeys(bboxdbClient.queryRectangle(table, rightBox, new ArrayList<>())));
 
 		System.out.println("=== End cluster testDeleteByKey");
+		disconnect(bboxdbClient);
+	}
+
+	/**
+	 * With a bounding box index, the old version of a tuple is removed when the tuple is moved 
+	 * into another region
+	 */
+	@Test(timeout=60000)
+	public void testUpdateWithBBoxIndex() throws Exception {
+		System.out.println("=== Running cluster testUpdateWithBBoxIndex");
+
+		final BBoxDB bboxdbClient = EnvironmentHelper.connectToServer();
+		final String table = DISTRIBUTION_GROUP + "_bboxindex";
+		final String indexGroup = IndexedTupleUpdateHelper.IDX_DGROUP_PREFIX + DISTRIBUTION_GROUP;
+		waitForSuccess(bboxdbClient.deleteDistributionGroup(indexGroup));
+
+		final TupleStoreConfiguration configuration = new TupleStoreConfiguration();
+		configuration.setUseBBoxIndex(true);
+		waitForSuccess(bboxdbClient.createTable(table, configuration));
+
+		splitRootRegion();
+
+		final Hyperrectangle leftBox = new Hyperrectangle(1d, 2d, 1d, 2d);
+		final Hyperrectangle rightBox = new Hyperrectangle(80d, 81d, 1d, 2d);
+
+		for(int i = 0; i < 5; i++) {
+			final Hyperrectangle newBox = (i % 2 == 0) ? leftBox : rightBox;
+			final Hyperrectangle oldBox = (i % 2 == 0) ? rightBox : leftBox;
+			waitForSuccess(bboxdbClient.put(table, new Tuple("1", newBox, "abc".getBytes())));
+
+			// The old version is deleted in the background
+			waitUntil(() -> getKeys(bboxdbClient.queryRectangle(table, oldBox, new ArrayList<>())).isEmpty());
+			Assert.assertEquals(Set.of("1"), getKeys(bboxdbClient.queryRectangle(table, newBox, new ArrayList<>())));
+		}
+
+		waitForSuccess(bboxdbClient.deleteDistributionGroup(indexGroup));
+
+		System.out.println("=== End cluster testUpdateWithBBoxIndex");
 		disconnect(bboxdbClient);
 	}
 
