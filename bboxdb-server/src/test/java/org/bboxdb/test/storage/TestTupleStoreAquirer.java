@@ -19,7 +19,9 @@ package org.bboxdb.test.storage;
 
 import java.util.Arrays;
 
+import org.bboxdb.commons.service.ServiceState;
 import org.bboxdb.storage.StorageManagerException;
+import org.bboxdb.storage.entity.TupleStoreName;
 import org.bboxdb.storage.tuplestore.ReadOnlyTupleStore;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreAquirer;
 import org.bboxdb.storage.tuplestore.manager.TupleStoreManager;
@@ -39,6 +41,11 @@ public class TestTupleStoreAquirer {
 		final ReadOnlyTupleStore storage2 = Mockito.mock(ReadOnlyTupleStore.class);
 		final TupleStoreManager tupleStoreManager = Mockito.mock(TupleStoreManager.class);
 
+		final ServiceState serviceState = new ServiceState();
+		serviceState.dipatchToStarting();
+		serviceState.dispatchToRunning();
+
+		Mockito.when(tupleStoreManager.getServiceState()).thenReturn(serviceState);
 		Mockito.when(tupleStoreManager.getAllTupleStorages()).thenReturn(Arrays.asList(storage1, storage2));
 		Mockito.when(storage1.acquire()).thenReturn(true);
 
@@ -54,5 +61,27 @@ public class TestTupleStoreAquirer {
 
 		Mockito.verify(storage1, Mockito.times(2)).release();
 		Mockito.verify(storage2, Mockito.times(1)).release();
+	}
+
+	/**
+	 * The table is stopped while the storages are acquired, some of them could be missing
+	 */
+	@Test(timeout=60000)
+	public void testStoppedTable() {
+		final ServiceState serviceState = new ServiceState();
+		serviceState.dipatchToStarting();
+		serviceState.dispatchToRunning();
+		serviceState.dispatchToStopping();
+
+		final ReadOnlyTupleStore storage = Mockito.mock(ReadOnlyTupleStore.class);
+		Mockito.when(storage.acquire()).thenReturn(true);
+
+		final TupleStoreManager tupleStoreManager = Mockito.mock(TupleStoreManager.class);
+		Mockito.when(tupleStoreManager.getServiceState()).thenReturn(serviceState);
+		Mockito.when(tupleStoreManager.getAllTupleStorages()).thenReturn(Arrays.asList(storage));
+		Mockito.when(tupleStoreManager.getTupleStoreName()).thenReturn(new TupleStoreName("testgroup_table_1"));
+
+		Assert.assertThrows(StorageManagerException.class, () -> new TupleStoreAquirer(tupleStoreManager));
+		Mockito.verify(storage).release();
 	}
 }

@@ -67,6 +67,14 @@ public final class TupleStoreAquirer implements AutoCloseable {
 			
 			tupleStores = retryer.getResult();
 			isReleased = false;
+			
+			// The storages of a stopped table are removed. An incomplete list must not be used, a 
+			// split or a merge would delete the region without having copied its data. 
+			if(! tupleStoreManager.getServiceState().isInRunningState()) {
+				close();
+				throw new StorageManagerException("Unable to aquire the storages, table " 
+						+ tupleStoreManager.getTupleStoreName().getFullname() + " is stopped");
+			}
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw new StorageManagerException("Wait for storage was interrupted", e);

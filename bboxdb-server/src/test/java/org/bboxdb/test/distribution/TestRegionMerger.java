@@ -253,6 +253,22 @@ public class TestRegionMerger extends BBoxDBTestEnvironment {
 	}
 
 	/**
+	 * The table of a child is stopped before the data is read, this happens when the server is 
+	 * stopped during a merge. The data is not copied, so the children must not be deleted.
+	 */
+	@Test(timeout=60000)
+	public void testStoppedTableKeepsData() throws Exception {
+		createSplitRegion(ZookeeperClientFactory.getLocalInstanceName());
+		registry.getTupleStoreManager(getLocalTable(children.get(1))).shutdown();
+
+		new RegionMerger(registry).mergeRegion(children, spacePartitioner, registry);
+
+		Assert.assertEquals(DistributionRegionState.SPLIT, ZookeeperClientFactory.getZookeeperClient()
+				.getDistributionRegionAdapter().getStateForDistributionRegion(parent));
+		spacePartitioner.waitForSplitChildsReadyZookeeperCallback(parent, 2);
+	}
+
+	/**
 	 * One of the children can not be deleted after the merge. The other child is already 
 	 * deleted, so the merged region has to be used.
 	 */

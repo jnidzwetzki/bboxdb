@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 
 import org.bboxdb.commons.RejectedException;
 import org.bboxdb.commons.math.Hyperrectangle;
+import org.bboxdb.commons.service.ServiceState;
 import org.bboxdb.misc.BBoxDBException;
 import org.bboxdb.query.queryprocessor.operator.BoundingBoxSelectOperator;
 import org.bboxdb.query.queryprocessor.operator.FullTablescanOperator;
@@ -107,7 +108,12 @@ public class TestQueryProcessing {
 		Mockito.when(tupleStore.acquire()).thenReturn(true);
 		Mockito.when(tupleStore.iterator()).thenReturn(Collections.<Tuple>singletonList(null).iterator());
 
+		final ServiceState serviceState = new ServiceState();
+		serviceState.dipatchToStarting();
+		serviceState.dispatchToRunning();
+
 		final TupleStoreManager tupleStoreManager = Mockito.mock(TupleStoreManager.class);
+		Mockito.when(tupleStoreManager.getServiceState()).thenReturn(serviceState);
 		Mockito.when(tupleStoreManager.getTupleStoreName()).thenReturn(TABLE_1);
 		Mockito.when(tupleStoreManager.getAllTupleStorages()).thenReturn(Arrays.asList(tupleStore));
 
