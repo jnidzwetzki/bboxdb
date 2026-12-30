@@ -2,7 +2,9 @@
 
 <a href="https://github.com/jnidzwetzki/bboxdb/actions/workflows/build.yml">
   <img alt="Build Status" src="https://github.com/jnidzwetzki/bboxdb/actions/workflows/build.yml/badge.svg">
-</a><a href="https://scan.coverity.com/projects/jnidzwetzki-bboxdb">
+</a> <a href="https://github.com/jnidzwetzki/bboxdb/pkgs/container/bboxdb">
+  <img alt="Container Image" src="https://ghcr-badge.egpl.dev/jnidzwetzki/bboxdb/size?label=container%20image">
+</a> <a href="https://scan.coverity.com/projects/jnidzwetzki-bboxdb">
   <img alt="Coverity Scan Build Status"
        src="https://scan.coverity.com/projects/11479/badge.svg"/>
 </a> <a href="https://codecov.io/gh/jnidzwetzki/bboxdb">
