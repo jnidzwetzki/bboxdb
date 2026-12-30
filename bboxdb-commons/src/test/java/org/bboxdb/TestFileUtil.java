@@ -21,13 +21,21 @@ import java.io.File;
 
 import org.bboxdb.commons.io.FileUtil;
 import org.junit.Assert;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class TestFileUtil {
-	
+
+	/**
+	 * The folder for the test files
+	 */
+	@Rule
+	public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
 	@Test(timeout=60000)
 	public void testNonExisting() {
-		final File file = new File("/tmp/deletion");
+		final File file = new File(temporaryFolder.getRoot(), "deletion");
 		Assert.assertFalse(file.exists());
 		FileUtil.deleteRecursive(file.toPath());
 		Assert.assertFalse(file.exists());
@@ -35,7 +43,7 @@ public class TestFileUtil {
 	
 	@Test(timeout=60000)
 	public void testNonExisting1() {
-		final File file = new File("/tmp/deletion");
+		final File file = new File(temporaryFolder.getRoot(), "deletion");
 		file.mkdirs();
 		Assert.assertTrue(file.exists());
 		FileUtil.deleteRecursive(file.toPath());
@@ -44,14 +52,14 @@ public class TestFileUtil {
 	
 	@Test(timeout=60000)
 	public void testNonExisting2() {
-		final File file = new File("/tmp/deletion");
+		final File file = new File(temporaryFolder.getRoot(), "deletion");
 		file.mkdirs();
 		
-		final File file1 = new File("/tmp/deletion/subdir1/subdir2/subdir3");
-		file1.mkdir();
+		final File file1 = new File(file, "subdir1/subdir2/subdir3");
+		Assert.assertTrue(file1.mkdirs());
 		
-		final File file2 = new File("/tmp/deletion/subdira/subdirb/subdirc");
-		file2.mkdir();
+		final File file2 = new File(file, "subdira/subdirb/subdirc");
+		Assert.assertTrue(file2.mkdirs());
 	
 		Assert.assertTrue(file.exists());
 		FileUtil.deleteRecursive(file.toPath());

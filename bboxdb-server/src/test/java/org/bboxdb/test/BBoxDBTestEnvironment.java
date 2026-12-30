@@ -17,8 +17,15 @@
  *******************************************************************************/
 package org.bboxdb.test;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.ServerSocket;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 
+import org.bboxdb.commons.io.FileUtil;
+import org.bboxdb.misc.BBoxDBConfiguration;
 import org.bboxdb.misc.BBoxDBConfigurationManager;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -32,6 +39,9 @@ import org.testcontainers.utility.DockerImageName;
  * the container is injected into the BBoxDB configuration, so that all
  * components that read the ZooKeeper nodes from the configuration connect to
  * the container.
+ *
+ * Each JVM uses also an own storage directory and own ports. So, the tests can be
+ * executed by multiple JVMs at the same time.
  *
  * The container is prepared from two places to make the setup robust:
  *
@@ -55,6 +65,22 @@ public abstract class BBoxDBTestEnvironment {
 	 * The client port of the ZooKeeper container
 	 */
 	private static final int ZOOKEEPER_PORT = 2181;
+
+	/**
+	 * The first possible network port of the server. The used ports do not overlap with the 
+	 * ports that are used by the operating system for outgoing connections.
+	 */
+	private static final int FIRST_NETWORK_PORT = 20000;
+
+	/**
+	 * The first possible port of the performance counter
+	 */
+	private static final int FIRST_PERFORMANCE_COUNTER_PORT = 25000;
+
+	/**
+	 * The number of possible ports per service
+	 */
+	private static final int PORTS_PER_SERVICE = 5000;
 
 	/**
 	 * The ZooKeeper Docker image
@@ -81,8 +107,8 @@ public abstract class BBoxDBTestEnvironment {
 	}
 
 	/**
-	 * Start the shared ZooKeeper container (if needed) and inject its address
-	 * into the BBoxDB configuration. The method is idempotent and may be called
+	 * Start the shared ZooKeeper container (if needed) and inject its address, the
+	 * storage directory and the ports into the BBoxDB configuration. The method is idempotent and may be called
 	 * multiple times.
 	 */
 	public static synchronized void prepare() {
@@ -94,10 +120,46 @@ public abstract class BBoxDBTestEnvironment {
 			ZOOKEEPER_CONTAINER.start();
 		}
 
-		BBoxDBConfigurationManager.getConfiguration()
-				.setZookeepernodes(Collections.singletonList(getZookeeperConnectString()));
+		final BBoxDBConfiguration configuration = BBoxDBConfigurationManager.getConfiguration();
+		configuration.setZookeepernodes(Collections.singletonList(getZookeeperConnectString()));
+		configuration.setStorageDirectories(Collections.singletonList(createStorageDirectory()));
+		configuration.setNetworkListenPort(findFreePort(FIRST_NETWORK_PORT));
+		configuration.setPerformanceCounterPort(findFreePort(FIRST_PERFORMANCE_COUNTER_PORT));
 
 		prepared = true;
+	}
+
+	/**
+	 * Create the storage directory of this JVM, it is deleted when the JVM terminates
+	 */
+	private static String createStorageDirectory() {
+		try {
+			final Path directory = Files.createTempDirectory("bboxdb-test");
+			FileUtil.deleteDirOnExit(directory);
+			return directory.toString();
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/**
+	 * Find a free port for a service. Each JVM starts the search at another port, so two 
+	 * JVMs do not find the same port.
+	 */
+	private static int findFreePort(final int firstPort) {
+		final long offset = ProcessHandle.current().pid();
+
+		for(int i = 0; i < PORTS_PER_SERVICE; i++) {
+			final int port = firstPort + (int) ((offset + i) % PORTS_PER_SERVICE);
+
+			try(final ServerSocket socket = new ServerSocket(port)) {
+				return port;
+			} catch (IOException e) {
+				// The port is already in use, try the next one
+			}
+		}
+
+		throw new IllegalStateException("Unable to find a free port");
 	}
 
 	/**

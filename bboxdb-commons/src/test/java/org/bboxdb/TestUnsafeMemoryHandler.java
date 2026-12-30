@@ -23,10 +23,18 @@ import java.nio.channels.FileChannel;
 
 import org.bboxdb.commons.io.UnsafeMemoryHelper;
 import org.junit.Assert;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class TestUnsafeMemoryHandler {
-	
+
+	/**
+	 * The folder for the test files
+	 */
+	@Rule
+	public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
 	/**
 	 * Test the unmapping of memory mapped files (if available in JVM)
 	 * @throws Exception
@@ -42,7 +50,7 @@ public class TestUnsafeMemoryHandler {
 		
 		UnsafeMemoryHelper.unmapMemory(null);
 		
-		final RandomAccessFile randomAccessFile = new RandomAccessFile("/tmp/mapfile", "rw");
+		final RandomAccessFile randomAccessFile = new RandomAccessFile(temporaryFolder.newFile(), "rw");
 		final MappedByteBuffer mappedBytes = randomAccessFile.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, 100);
 		   
 		Assert.assertEquals(oldBytes + 100, UnsafeMemoryHelper.getMappedBytes());

@@ -31,6 +31,12 @@
 	<description>The BBoxDB server, a distributed key-boundingbox-value store</description>
 	<url>http://bboxdb.org</url>
 
+	<properties>
+		<!-- The number of JVMs that execute the tests, each JVM has an own ZooKeeper and an own 
+		     storage directory. Can be changed with -DforkCount=1 -->
+		<forkCount>2</forkCount>
+	</properties>
+
 	<dependencies>
 		<!-- Static analysis annotations -->
 		<dependency>

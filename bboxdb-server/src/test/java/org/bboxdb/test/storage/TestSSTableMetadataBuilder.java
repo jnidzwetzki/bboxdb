@@ -30,9 +30,17 @@ import org.bboxdb.storage.sstable.SSTableMetadataBuilder;
 import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.BeforeClass;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class TestSSTableMetadataBuilder {
+
+	/**
+	 * The folder for the test files
+	 */
+	@Rule
+	public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
 	@BeforeClass
 	public static void beforeClass() {
@@ -271,7 +279,7 @@ public class TestSSTableMetadataBuilder {
 	 */
 	@Test(timeout=60000, expected=StorageManagerException.class)
 	public void readFromNonEstingFile() throws StorageManagerException {
-		final File tmpFile = new File("/tmp/medatadafile");
+		final File tmpFile = new File(temporaryFolder.getRoot(), "metadatafile");
 		TupleStoreMetaData.importFromYamlFile(tmpFile);
 		Assert.fail("This should not happen");
 	}

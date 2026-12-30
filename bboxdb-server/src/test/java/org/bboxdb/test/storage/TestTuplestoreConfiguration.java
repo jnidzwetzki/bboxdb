@@ -21,10 +21,18 @@ import java.io.File;
 
 import org.bboxdb.storage.entity.TupleStoreConfiguration;
 import org.junit.Assert;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class TestTuplestoreConfiguration {
-	
+
+	/**
+	 * The folder for the test files
+	 */
+	@Rule
+	public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
 	@Test(timeout=60_000)
 	public void testWriteAndReadConfiguration1() {
 		final TupleStoreConfiguration configuration1 = new TupleStoreConfiguration();
@@ -55,7 +63,7 @@ public class TestTuplestoreConfiguration {
 
 	@Test(timeout=60_000)
 	public void testReadNonExistingFile() {
-		final File tmpFile = new File("/tmp/tuplestore.nonexisting");
+		final File tmpFile = new File(temporaryFolder.getRoot(), "tuplestore.nonexisting");
 		Assert.assertTrue(TupleStoreConfiguration.importFromYamlFile(tmpFile) == null);
 	}
 }
