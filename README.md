@@ -1,4 +1,6 @@
-<img src="https://bboxdb.org/assets/images/logo.png" width="400"> <br>
+<p align="center">
+  <img src="https://bboxdb.org/assets/images/logo.png" alt="pg-lock-tracer logo" width="400">
+</p>
 
 <a href="https://github.com/jnidzwetzki/bboxdb/actions/workflows/build.yml">
   <img alt="Build Status" src="https://github.com/jnidzwetzki/bboxdb/actions/workflows/build.yml/badge.svg">
