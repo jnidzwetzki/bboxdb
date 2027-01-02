@@ -64,7 +64,6 @@ BBoxDB is also able to handle data streams. The first screenshot shows the busse
   * [Research Paper](https://doi.org/10.1007/s10619-022-07408-8) about the architecture of BBoxDB Streams at Springer Distributed and Parallel Databases.
   * [PhD Thesis](https://ub-deposit.fernuni-hagen.de/receive/mir_mods_00001836) about the design of BBoxDB.
 * Follow us on Twitter: [@BBoxDB](https://twitter.com/BBoxDB)
-* Subscribe our mailing list at [Google Groups](https://groups.google.com/forum/#!forum/bboxdb)
 * Visit our [bug tracking system](https://github.com/jnidzwetzki/bboxdb/issues)
 * Read the [source code](https://github.com/jnidzwetzki/bboxdb) and the [documentation](https://bboxdb.org/documentation/)
 * For contributing, see our [contributing guide](https://github.com/jnidzwetzki/bboxdb/blob/master/CONTRIBUTING.md)
