@@ -117,6 +117,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
-          --title "Version ${GITHUB_REF_NAME#v}"
+        # The release already exists when the tag was created with a release in
+        # the web interface of GitHub
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "The release $GITHUB_REF_NAME already exists"
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            --title "Version ${GITHUB_REF_NAME#v}"
